@@ -74,6 +74,6 @@ fn dhancha_err_name(code): i64 {
 # Print an error name to stderr (fd 2).
 fn dhancha_err_print_name(code): i64 {
     var name = dhancha_err_name(code);
-    syscall(1, 2, name, strlen(name));
+    syscall(SYS_WRITE, 2, name, strlen(name));
     return 0;
 }

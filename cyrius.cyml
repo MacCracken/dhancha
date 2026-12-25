@@ -5,12 +5,11 @@ description = "dhancha (ढाँचा — framework) — pure-Cyrius client-si
 license = "GPL-3.0-only"
 repository = "https://github.com/MacCracken/dhancha"
 language = "cyrius"
-cyrius = "6.7.18"
+cyrius = "6.7.24"
 # ⛔ THIS IS NOT THE ONLY COMPILER THAT READS src/ (0.11.0). Consumers compile `dist/dhancha.cyr` on
-# THEIR pins, and crab is on 6.6.6. Most 6.7 syntax fails loudly there, but a lone `!` does not: below
-# 6.7.3 the lexer drops it, so `if (!ok)` compiles as `if (ok)`. MEASURED, one source: exits 7 on 6.6.6
-# and 6.6.20, 3 on 6.7.9, no warning on any. CI's `No lone ! in src/` step holds this until no consumer
-# is below 6.7.3. Spell it `(x == 0)`, as this code always has.
+# THEIR pins: crab and puka are both on 6.7.18, so syntax from 6.7.19 on cannot go in src/ yet. It fails
+# loudly there. What failed silently, a lone `!` below 6.7.3, no consumer can meet any more, and the CI
+# step that held it is gone (0.13.0).
 
 # dhancha is a library — no CLI binary. `cyrius build` targets a smoke
 # program that links the full include chain to prove lib.cyr parses clean.
@@ -45,8 +44,8 @@ programs = ["programs/*_test.cyr"]
 # `2 reachable undefined function(s)` into a clean link.
 # ⚠ ORDER IS THE INCLUDE CHAIN, not alphabetical — `dh_client.cyr` sits last because it composes
 # `setu_client` + `setu_input` + `surface`, and its own header names that order.
-# ⚠ These reference `setu_*`, so a consumer of this bundle MUST also declare `[deps.setu]` (>= 0.8.5 for
-# the agnos channel band). That coupling is real and is the point: the client half is setu's wire.
+# ⚠ These reference `setu_*`, so a consumer of this bundle MUST also declare `[deps.setu]` (its floor
+# is in that block). That coupling is real and is the point: the client half is setu's wire.
 # ⛔ `dist/dhancha.deps` IS GONE (0.10.5), AND MUST NOT BE HAND-WRITTEN BACK. Since cyrius 6.6.18 a
 # sidecar is what the compile-verify proves and nothing more, and `[deps] stdlib` no longer reaches it.
 # This bundle needs no stdlib leaf its five named deps do not already bring in their requires blocks,
@@ -106,11 +105,11 @@ stdlib = [
 # Below 6.7.6 `path` won over `tag`, skipped the commit-pin verify, and made a green local build no
 # evidence the declared tag resolved (0.10.1 found setu's tag stale under a green build for exactly
 # that reason, and the 0.8.7/0.8.8 note in [deps.setu] is the earlier instance). That is the rule the
-# ⚠ paragraphs below were written under, and they are the history of why each line exists. It still
-# holds for a CONSUMER below 6.7.6: crab, on 6.6.6, builds its live `path` lines and not its tags.
+# ⚠ paragraphs below were written under, and they are the history of why each line exists.
 # ⚠ A TAG MOVE RE-PINS BY DELETING `cyrius.lock`, THEN `cyrius deps`. cyrius keeps a moved tag's old
 # `commit` row on purpose (fail-closed since 6.6.20, CYRIUS-2026-0030), `--lock` keeps it, `--locked`
 # passes on it, and from 6.7.12 every resolve prints a `note:` naming it. Five deps, five `commit` lines.
+# ⚠ A `note:` that sadish 0.12.1 is not used is expected: rekha 1.3.1 names it, and this file's tag wins.
 # ⚠ No mabda and no Wayland, by design (0.10.4 corrects the older note here): dhancha draws on the CPU,
 # the present buffer is GPU-visible on hardware through setu, and aethersafha composites it on the GPU;
 # Wayland is refused, not ported (docs/development/sovereign-desktop.md).
@@ -149,9 +148,10 @@ git = "https://github.com/MacCracken/sadish.git"
 # 0.11.0 moved this pin 0.11.3 -> 0.12.0, the tag cut for cyrius 6.7.9: `sadish_version` is the only
 # code line that moved, and rekha 1.1.0 names this same tag, so the two agree by tag again as well.
 # 0.11.1 moved this pin 0.12.0 -> 0.12.1, the latest tag, cut for cyrius 6.7.18: `sadish_version` again.
+# 0.13.0 moved this pin 0.12.1 -> 0.12.2, the tag cut for cyrius 6.7.24. No pixel moves.
 # ⚠ dormant (0.10.3) — uncomment for local work on an unpushed sibling; never commit it live.
 # path = "../sadish"
-tag = "0.12.1"
+tag = "0.12.2"
 modules = ["dist/sadish.cyr"]
 
 # rupa (रूप — form / appearance) — the shared desktop theme-token core. Widgets +
@@ -164,8 +164,8 @@ git = "https://github.com/MacCracken/rupa.git"
 # built against until it is pushed, which is how a burn ends up testing last week's tokens.
 # ⚠ dormant (0.10.3) — uncomment for local work on an unpushed sibling; never commit it live.
 # path = "../rupa"
-# 0.2.1 is rupa's latest tag, cut for cyrius 6.7.18 (0.11.1's pin): no code line changed from 0.2.0.
-tag = "0.2.1"
+# 0.2.2 is rupa's latest tag, cut for cyrius 6.7.24 (0.13.0's pin): its version stamp is all that moved.
+tag = "0.2.2"
 modules = ["dist/rupa.cyr"]
 
 [deps.rekha]
@@ -196,7 +196,11 @@ git = "https://github.com/MacCracken/rekha.git"
 # `rekha_units_per_em` is 0 for a `unitsPerEm` outside 16..16384 (the draw then returns, as it always
 # did on 0), and `rekha_char_to_sdpath` is 0 for a refused glyph (`sd_fill_impl` guards a 0 path, so that
 # glyph draws nothing and the pen still advances). ⚠ A hand-built test face needs a sane `head`; ours use 1000.
-tag = "1.1.2"
+# 0.13.0 moved this pin 1.1.2 -> 1.3.1. The five names above keep their arity. ⚠ ONE ANSWER MOVES (rekha
+# 1.2.2): a TrueType outline is placed by its `hmtx` side bearing, as FreeType does, not by its own
+# coordinates. A hand-built face therefore needs its bearings filled in: a zero `hmtx` draws every glyph
+# flush with its origin. ⛔ rekha's bundle needs cyrius 6.6.6 or newer to compile.
+tag = "1.3.1"
 modules = ["dist/rekha.cyr"]
 
 # kashi (काशि) — the AGNOS system console font (full CP437, VGA 8x16). dh_draw_text
@@ -215,11 +219,13 @@ git = "https://github.com/MacCracken/kashi.git"
 # emit binary with 1 reachable undefined function(s)` on Linux and agnos. The name has one call site,
 # so the first-call-site rule in the sadish block cannot misjudge it. ⚠ A program that never reaches
 # the draw builds with only the `undefined function` warning (this repo's smoke does), and has nothing
-# to fault on. ⚠ Below cyrius 6.7.6 a live `path` hides a stale tag here exactly as it did for setu:
-# crab, on 6.6.6, builds because of its `path = "../kashi"`, while its declared tag sits below this floor.
-# 1.3.0 (0.11.1's pin, the latest tag, cut for cyrius 6.7.18) changes one code line of this core, a clamp
-# in `kashi_cp437_from_unicode`'s search, which only bounds a read. The floor stays 1.1.0.
-tag = "1.3.0"
+# to fault on.
+# 1.3.0 (0.11.1's pin, cut for cyrius 6.7.18) changes one code line of this core, a clamp in
+# `kashi_cp437_from_unicode`'s search, which only bounds a read.
+# 0.13.0 moved this pin 1.3.0 -> 1.5.0. Since kashi 1.4.0 the map answers for 135 more scalars (dashes,
+# quotes, bullets, arrows, CP437's pictures, and 91 aliases) and the cells run to 0x12D.
+# The floor stays 1.1.0: a consumer below 1.4.0 builds, and draws '?' for those.
+tag = "1.5.0"
 # ⛔⛔ THE FREESTANDING CORE IS A MEASURED CHOICE, NOT A SHORTCUT (recorded 2026-08-17, kashi 1.0.6).
 # kashi's ADR 0001 says stdlib-linked consumers should take the LIBRARY FACE, and this project links
 # the full stdlib — so `src/font_data.cyr` looks like the wrong surface. Two reasons it is not:
@@ -229,7 +235,7 @@ tag = "1.3.0"
 #      adds `dist/kashi.cyr`, which fixes that, so the choice is now real.
 #   2. It is still the core. MEASURED on dhancha: core 364,640 B vs full face 548,000 B —
 #      **+183,360 (+50%)** for PSF/BDF/PCF import and a runtime font registry nothing here calls, and
-#      `CYRIUS_DCE=1` reclaims NONE of it. This project uses `kashi_font_init` + `kashi_glyph_row`.
+#      `CYRIUS_DCE=1` reclaims NONE of it. This project uses `kashi_font_init` + `kashi_glyph_ptr`.
 # ⇒ Switch to `modules = ["dist/kashi.cyr"]` only when this project needs runtime font LOADING.
 # 0.10.5 adds `kashi_font_is_ready` + `kashi_cp437_from_unicode` to what it uses; both are in the core.
 modules = ["src/font_data.cyr"]
@@ -262,7 +268,9 @@ git = "https://github.com/MacCracken/setu.git"
 # is not evidence the declared graph resolves — this is that, measured.
 # ⚠ 0.8.11 IS THE FLOOR `programs/poll_test.cyr` NOW GATES (0.10.5). Below it, on Linux,
 # `setu_client_poll_input` read EOF and every error as "nothing pending", so `dh_client_poll_event`
-# could not report a dead compositor. 0.9.1 is setu's latest tag, cut for cyrius 6.7.18: two agnos
-# refusal messages now write their newline, and nothing else in the bundle moved.
-tag = "0.9.1"
+# could not report a dead compositor. ⚠ SINCE 0.13.0 THE FLOOR IS 0.8.12: `dh_setu_read_event` calls
+# `setu_read_msg_ms`, which does not exist below it.
+# 0.13.0 moved this pin 0.9.1 -> 0.9.2, the tag cut for cyrius 6.7.24. A client record grew to 320 bytes
+# (`SETU_C_SZ`), and on Linux a resize can be refused with -45 while the compositor is not reading.
+tag = "0.9.2"
 modules = ["dist/setu.cyr"]

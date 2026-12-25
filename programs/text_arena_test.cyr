@@ -121,8 +121,8 @@ fn build_prop_font(buf): i64 {
     put_u16(buf, 180 + 4, 3);          # numGlyphs = 3
     put_u16(buf, 212 + 34, 3);         # numberOfHMetrics = 3
     put_u16(buf, 248 + 0, 250);  put_u16(buf, 248 + 2, 0);    # gid 0 (.notdef / space): adv 250
-    put_u16(buf, 248 + 4, 600);  put_u16(buf, 248 + 6, 0);    # gid 1 'A': adv 600
-    put_u16(buf, 248 + 8, 1000); put_u16(buf, 248 + 10, 0);   # gid 2 'B': adv 1000
+    put_u16(buf, 248 + 4, 600);  put_u16(buf, 248 + 6, 10);   # gid 1 'A': adv 600, bearing = its xMin
+    put_u16(buf, 248 + 8, 1000); put_u16(buf, 248 + 10, 100); # gid 2 'B': adv 1000, bearing = its xMin
     put_u16(buf, 260 + 0, 0);          # loca[0] = 0  (glyph 0 empty)
     put_u16(buf, 260 + 2, 0);          # loca[1] = 0  -> glyph 1 = glyf[0,26)
     put_u16(buf, 260 + 4, 13);         # loca[2] = 26/2
@@ -795,4 +795,6 @@ fn main(): i64 {
 }
 
 var exit_code = main();
-syscall(60, exit_code);
+# A count of 256 would leave as 0.
+if (exit_code > 255) { exit_code = 255; }
+syscall(SYS_EXIT, exit_code);

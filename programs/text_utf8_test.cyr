@@ -86,8 +86,8 @@ fn build_face(buf): i64 {
     put_u16(buf, 180 + 4, 3);          # numGlyphs = 3
     put_u16(buf, 212 + 34, 3);         # numberOfHMetrics = 3
     put_u16(buf, 248 + 0, 250);  put_u16(buf, 248 + 2, 0);    # gid 0: adv 250
-    put_u16(buf, 248 + 4, 600);  put_u16(buf, 248 + 6, 0);    # gid 1 'A': adv 600
-    put_u16(buf, 248 + 8, 1000); put_u16(buf, 248 + 10, 0);   # gid 2 'B': adv 1000
+    put_u16(buf, 248 + 4, 600);  put_u16(buf, 248 + 6, 10);   # gid 1 'A': adv 600, bearing = its xMin
+    put_u16(buf, 248 + 8, 1000); put_u16(buf, 248 + 10, 100); # gid 2 'B': adv 1000, bearing = its xMin
     put_u16(buf, 260 + 0, 0);
     put_u16(buf, 260 + 2, 0);
     put_u16(buf, 260 + 4, 13);
@@ -407,8 +407,19 @@ fn main(): i64 {
     check(dh_text_cp437(0x1F600), 0);
     check(dh_text_cp437(0x80), 0);               # C1 controls are not cells
     check(dh_text_cp437(0 - 1), 0);
-    # Over every scalar, each of the 128 high cells is reached by exactly one: the map is a bijection
-    # on the page. Which scalar goes where is kashi's to pin now, and its suite does.
+    # CP437's pictures and kashi's marks, cells past the page since kashi 1.4.0. The pictures stand in the
+    # order IBM gave the bytes 0x01..0x1F, so U+263A (byte 1) opens at 0x102 and U+25BC (0x1F) ends it.
+    check(dh_text_cp437(0x263A), 0x102);         # ☺
+    check(dh_text_cp437(0x2022), 0x102 + 0x07 - 1);    # • — byte 0x07
+    check(dh_text_cp437(0x2192), 0x102 + 0x1A - 1);    # → — byte 0x1A
+    check(dh_text_cp437(0x25BC), 0x102 + 0x1F - 1);    # ▼ — byte 0x1F
+    check(dh_text_cp437(0x2014), 0x121);         # — EM DASH: '?' before kashi 1.4.0
+    check(dh_text_cp437(0xB3), 0x12D);           # ³, the last cell
+    check(dh_text_cp437(0x256D), 0xDA);          # ╭ is drawn by ┌
+    check(dh_text_cp437(0x4E2D), 0);             # 中 has no cell
+    # Over every scalar, each of the 128 high cells is reached. ⚠ 210 SCALARS REACH THEM: the page's own
+    # 128, and the 82 of kashi's 91 aliases that name a page cell (the other nine name a picture or a
+    # mark). It was 128 until kashi 1.4.0. Which scalar goes where is kashi's to pin, and its suite does.
     var seen = alloc(256);
     memset(seen, 0, 256);
     var rt = 0;
@@ -424,7 +435,7 @@ fn main(): i64 {
         sweep = sweep + 1;
     }
     check(rt, 128);
-    check(hits, 128);
+    check(hits, 210);
 
     # ── C) THE BITMAP ARM ──────
     var sa = sd_surface_new(SW, SH);
@@ -474,6 +485,44 @@ fn main(): i64 {
     var u_ellb = bytes7(0xE2, 0x80, 0xA6, 0x42, 0, 0, 0);
     draw(sa, 0, u_ellb);
     check(ink_right(sa, SW, SH, g_bg), ab_right);
+    # The dash, the bullet and the check mark drew '?' until kashi 1.4.0; each is its own cell now, and a
+    # rounded corner is the square one.
+    var u_dash = bytes7(0xE2, 0x80, 0x94, 0, 0, 0, 0);            # — U+2014 -> cell 0x121
+    var u_bul = bytes7(0xE2, 0x80, 0xA2, 0, 0, 0, 0);             # • U+2022 -> cell 0x108
+    var u_chk = bytes7(0xE2, 0x9C, 0x93, 0, 0, 0, 0);             # ✓ U+2713 -> cell 0x12A
+    check(diff_cell(sa, sb2, u_dash, 0x121), 0);
+    check(count_nonbg(sa, SW, SH, g_bg) > 0, 1);
+    check(diff_cell(sa, sb2, u_bul, 0x108), 0);
+    check(count_nonbg(sa, SW, SH, g_bg) > 0, 1);
+    check(diff_cell(sa, sb2, u_chk, 0x12A), 0);
+    check(count_nonbg(sa, SW, SH, g_bg) > 0, 1);
+    check(diff2(sa, sb2, 0, u_dash, "?") > 0, 1);
+    check(diff2(sa, sb2, 0, u_bul, "?") > 0, 1);
+    check(diff2(sa, sb2, 0, u_chk, "?") > 0, 1);
+    var u_rnd = bytes7(0xE2, 0x95, 0xAD, 0, 0, 0, 0);             # ╭
+    var u_sqr = bytes7(0xE2, 0x94, 0x8C, 0, 0, 0, 0);             # ┌
+    check(diff2(sa, sb2, 0, u_rnd, u_sqr), 0);
+    # ⚠ A CONTROL BYTE HAS NO CELL: it draws nothing and is still one cell wide. DEL's cell is the house.
+    var u_ctl = bytes7(0x01, 0x42, 0, 0, 0, 0, 0);
+    check(diff2(sa, sb2, 0, u_ctl, " B"), 0);
+    draw(sa, 0, u_ctl);
+    check(ink_right(sa, SW, SH, g_bg), ab_right);
+    var u_del = bytes7(0x7F, 0, 0, 0, 0, 0, 0);
+    check(diff2(sa, sb2, 0, u_del, u_hse), 0);
+    # ⭐ A DRAW DOES NOT BUILD THE FONT AGAIN (0.13.0). The witness is a byte changed in the table: a
+    # second build puts it back, so it has to still be there after a draw, and to be what was drawn.
+    var apx = kashi_glyph_ptr(KASHI_FONT_VGA_8X16, 0x41);
+    var arow = load8(apx);
+    check(arow, 0);                                               # 'A' leaves its top row blank
+    store8(apx, 0xFF);
+    draw(sa, 0, "A");
+    check(load8(apx), 0xFF);
+    check(sd_surface_pixel_at(sa, 10 + 3, 10 + 2), g_ink);        # the changed row, on the surface
+    check(sd_surface_pixel_at(sa, 10 + 3 + 7, 10 + 2), g_ink);
+    draw(sa, 0, "");                                              # ...nor does an empty label
+    check(load8(apx), 0xFF);
+    kashi_font_init();
+    check(load8(apx), arow);                                      # and a build does put it back
     # A stray continuation byte is nobody's: "A" 0x84 "B" == "AB".
     var stray = bytes7(0x41, 0x84, 0x42, 0, 0, 0, 0);
     check(diff2(sa, sb2, 0, stray, "AB"), 0);

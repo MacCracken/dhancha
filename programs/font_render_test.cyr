@@ -1,6 +1,7 @@
 # programs/font_render_test.cyr — HOST harness for dh_draw_text's DEFAULT text path:
 # the kashi VGA 8x16 system font (full CP437), blitted directly (font = 0). Renders a
-# few labels and dumps the BGRA surface to a file for a python→PNG eyeball. Host only.
+# few labels and dumps the 760x150 BGRA surface to build/font_render_test.bgra for a
+# python→PNG eyeball. Host only. Exit 1 when a label drew nothing.
 
 include "src/lib.cyr"
 
@@ -25,13 +26,31 @@ fn main(): i64 {
     dh_layout_apply(root, w, h);
     var sds = dh_surface_render(surf, 0);      # font = 0 → the kashi bitmap system font
 
-    var pix = sd_surface_pixels(sds);
-    var path = "/tmp/claude-1000/-home-macro-Repos-agnosticos/47a0fc83-d217-4059-a644-5fc638dfee33/scratchpad/font.bin";
-    var fd = syscall(2, path, 577, 420);
-    if (fd >= 0) { syscall(1, fd, pix, w * h * 4); syscall(3, fd); }
-    var ok = "font_render_test: rendered kashi text (font=0)\n"; syscall(1, 1, ok, strlen(ok));
+    # Each label drew something in its own 40 px band; what it should look like is for the eye.
+    var bg = sd_rgb(28, 28, 36);
+    var blank = 0;
+    var band = 0;
+    while (band < 3) {
+        var ink = 0;
+        var y = band * 40;
+        while (y < band * 40 + 40) {
+            var x = 0;
+            while (x < w) {
+                if (sd_surface_pixel_at(sds, x, y) != bg) { ink = ink + 1; }
+                x = x + 1;
+            }
+            y = y + 1;
+        }
+        if (ink == 0) { blank = blank + 1; }
+        band = band + 1;
+    }
+
+    var wrote = file_write_all("build/font_render_test.bgra", sd_surface_pixels(sds), w * h * 4);
+    if (wrote < 0) { println("font_render_test: build/font_render_test.bgra not written"); }
+    if (blank != 0) { println("font_render_test: FAIL (a label drew nothing)"); return 1; }
+    println("font_render_test: rendered kashi text (font=0)");
     return 0;
 }
 
-fn _entry(): i64 { var r = main(); syscall(60, r); return 0; }
+fn _entry(): i64 { var r = main(); syscall(SYS_EXIT, r); return 0; }
 _entry();

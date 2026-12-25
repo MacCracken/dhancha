@@ -24,6 +24,8 @@ fn dh_client_sid(c): i64 { return setu_client_sid(c); }
 # setu_client_present's negative code: -45 no shared buffer could be made / -46
 # writing it failed (for both NOTHING was sent, so presenting again is a clean retry),
 # or -41 create / -6 recv / -8 unexpected reply / -42 attach / -44 commit.
+# ⚠ On Linux -45 also refuses a RESIZE while 32 replaced buffers wait for a compositor that
+# is not reading (setu 0.9.2). It passes once the compositor catches up: present again.
 fn dh_client_present(c, surf, font): i64 {
     var sds = dh_surface_render(surf, font);
     if (sds == 0) { return 0 - 40; }
@@ -31,13 +33,12 @@ fn dh_client_present(c, surf, font): i64 {
 }
 
 # Read the next input event off the client's connection as a DhEvent (*DhEvent,
-# > 0), 0 on a non-input frame, or -6 when the read ended without a frame.
+# > 0), 0 on a non-input frame, or -6 when the compositor is gone (or sent something that
+# is not a frame). It waits as long as it takes on both targets, so a loop may end on any
+# negative.
 # (dh_setu_read_event lives in setu_input.cyr — it reads one setu frame via setu's
 # framing + maps it.)
-# ⚠ On Linux that -6 means the compositor is gone: setu's default read has no deadline,
-# so this waits as long as it takes. ON agnos IT ALSO MEANS 8 s OF SILENCE
-# (`SETU_READ_DEFAULT_MS`), and the two are not told apart here, so a loop that ends on
-# any negative ends an idle app there. Pinned in docs/development/roadmap.md.
+# ⚠ Until 0.13.0 -6 on agnos also meant 8 s of silence, and such a loop ended an idle app.
 fn dh_client_next_event(c): i64 { return dh_setu_read_event(setu_client_fd(c)); }
 
 # @public — NON-BLOCKING event read. -> *DhEvent (> 0), 0 when nothing is pending, -6 once the
@@ -48,6 +49,9 @@ fn dh_client_next_event(c): i64 { return dh_setu_read_event(setu_client_fd(c)); 
 # drain everything buffered, then draw once.
 # ⛔ NOT "UNTIL IT RETURNS 0". -6 is final, so a loop waiting for 0 spins forever on a dead
 # connection. On Linux that could not happen before setu 0.8.11, which is when -6 began to arrive.
+# ⚠ THE FIRST POLL MAKES THE CLIENT'S INPUT BUFFER, through `alloc`. A program that opens allocation
+# scopes (`alloc_push`) polls once before the first of them: a buffer made inside goes back with the
+# scope, and the next poll writes into it all the same.
 fn dh_client_poll_event(c): i64 { return dh_setu_poll_event(c); }
 
 fn dh_client_close(c): i64 { return setu_client_close(c); }

@@ -313,10 +313,7 @@ fn dh_falloc(size): i64 {
     return p;
 }
 
-# Monotonic widget-id source. A plain module-global SCALAR (not a `[1]` array —
-# module-global `var X[N]` sizing is non-uniform in cyrius, so an 8-byte
-# load64/store64 on a `[1]` can read/write out of bounds). A scalar i64 is a
-# reliable 8-byte cell accessed directly.
+# Monotonic widget-id source.
 var _dh_next_widget_id = 0;
 
 # @public — give this widget a stable identity that survives a frame-arena rewind. See `DH_W_KEY`.

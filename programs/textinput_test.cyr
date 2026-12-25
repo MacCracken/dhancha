@@ -270,4 +270,6 @@ fn main(): i64 {
 }
 
 var rc = main();
-syscall(60, rc);
+# A count of 256 would leave as 0.
+if (rc > 255) { rc = 255; }
+syscall(SYS_EXIT, rc);

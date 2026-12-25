@@ -28,7 +28,6 @@ fn dh_setu_map_input(m): i64 {
     elif (k == SETU_CONFIGURE)      { dk = WINDOW_CONFIGURE; a = setu_msg_arg(m, 1); b = setu_msg_arg(m, 2); }
     else { return 0; }
     var ev = dh_event_scratch(dk);          # 0.12.0 — one per process; valid until the next poll
-    if (ev == 0) { return 0; }
     store64(ev + DH_E_A, a);
     store64(ev + DH_E_B, b);
     return ev;
@@ -53,25 +52,24 @@ fn dh_setu_map_input(m): i64 {
 # ⚠ NOT ON THE FRAME ARENA, AND THIS IS THE TRAP WORTH NAMING. The obvious move — route it through
 # `dh_falloc` — is WRONG: polling happens in the event loop, `dh_frame_begin` rewinds the arena inside
 # the caller's render, and the scratch would be freed out from under a loop that is still using it.
-# Per-frame and per-poll are different lifetimes. It stays on the global allocator, allocated once.
+# Per-frame and per-poll are different lifetimes.
+# ⛔ AND SINCE 0.13.0 NOT ON THE HEAP EITHER: a block allocated on the first poll belongs to whatever
+# scope the caller had open then (`alloc_push`), and dies with it. Static, like `_dh_ev_store`.
 # ⚠ IT IS ZEROED ON EVERY HAND-OUT rather than merely reused — and that is UNEXERCISED DEFENCE, stated
-# rather than implied. `setu_decode` writes only the args a kind actually carries, so a reused buffer
-# keeps the previous frame's tail. Nothing can observe it: `dh_setu_map_input` maps `SETU_CLOSE` with a
-# literal `a = 0`, and every kind that reads an arg has it guaranteed by `setu_decode`'s argc-vs-kind
-# check. **Deleting the zeroing does not fail `poll_test` — measured, not assumed.** It is kept because
-# it removes a dependency on setu's argc validation staying correct, at a cost of ten stores; if that
-# validation is ever relaxed, this is what stops a stale tail becoming a wrong event.
-var _dh_msg_scratch = 0;
+# rather than implied. `setu_decode` writes the args a kind carries and zeroes the slots it does not, so a
+# reused buffer keeps nothing of the frame before. Nor would anything here see it: `dh_setu_map_input`
+# maps `SETU_CLOSE` with a literal `a = 0`, and every kind that reads an arg has it guaranteed by
+# `setu_decode`'s argc-vs-kind check. **Deleting the zeroing does not fail `poll_test` — measured, not
+# assumed.** It is kept because it leaves this file depending on neither, at a cost of ten stores.
+# ⚠ THE LENGTH IS setu's `SETU_MSG_SIZE`, which is a variable and cannot size an array; `poll_test`
+# holds the two together. ⛔ It measures the store as the distance to the next global, so none may be
+# declared behind it in `src/`: too short a store is written past, and nothing faults.
+var _dh_msg_store: i64[10];    # one SetuMsg, 80 B
 
-# @public — the toolkit's per-process scratch `SetuMsg`, zeroed and ready. Allocated on first use.
+# @public — the toolkit's per-process scratch `SetuMsg`, zeroed and ready. Never 0.
 # Valid only until the next call: it is one buffer, and every caller here consumes it immediately.
 fn dh_setu_msg_scratch(): i64 {
-    if (_dh_msg_scratch == 0) {
-        _dh_msg_scratch = setu_msg_new();
-        return _dh_msg_scratch;
-    }
-    var m = _dh_msg_scratch;
-    if (m == 0) { return 0; }
+    var m = &_dh_msg_store;
     store64(m + SETU_MSG_KIND, 0);
     store64(m + SETU_MSG_ARGC, 0);
     var i = 0;
@@ -83,13 +81,16 @@ fn dh_setu_msg_scratch(): i64 {
 }
 
 # Read one setu frame off `fd` (exact framing) and map it to a DhEvent. Returns
-# the DhEvent (*DhEvent, > 0), 0 on a non-input frame, or -6 on EOF / recv error —
-# or, on agnos, on setu's 8 s read deadline (see dh_client_next_event).
+# the DhEvent (*DhEvent, > 0), 0 on a non-input frame, or -6 on EOF / recv error / a
+# record that is not a frame.
 # The seam the compositor-fd loop in dh_run will pump.
+# ⛔ IT WAITS AS LONG AS IT TAKES, ON BOTH TARGETS (0.13.0) — the -1. setu's default read gives up after
+# 8 s on agnos and never on Linux; that bound is for a handshake, where a silent peer is a dead one. Here
+# silence is a user who is not typing, and -6 told an idle app that its compositor was gone.
+# ⚠ On agnos the wait itself is setu's, and it still spins (preemptible).
 fn dh_setu_read_event(fd): i64 {
     var m = dh_setu_msg_scratch();          # 0.9.16 — one per process, not one per call
-    if (m == 0) { return 0 - 6; }
-    if (dh_setu_read_msg(fd, m) < 0) { return 0 - 6; }
+    if (setu_read_msg_ms(fd, m, 0 - 1) < 0) { return 0 - 6; }
     return dh_setu_map_input(m);
 }
 
@@ -115,9 +116,8 @@ fn dh_setu_read_event(fd): i64 {
 # already buffered — the same class of dropped-tail defect this wraps around.
 fn dh_setu_poll_event(c): i64 {
     # ⚠ HOISTED (0.9.16). This was `setu_msg_new()` — 80 B allocated before the poll knew whether
-    # anything was pending. See the ⛔ block above `_dh_msg_scratch`.
+    # anything was pending. See the ⛔ block above `_dh_msg_store`.
     var m = dh_setu_msg_scratch();
-    if (m == 0) { return 0 - 6; }
     var spinning = 1;
     while (spinning == 1) {
         var r = setu_client_poll_input(c, m);

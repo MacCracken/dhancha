@@ -1,6 +1,6 @@
 # dhancha — Roadmap
 
-> **Last updated:** 2026-11-08, at **0.12.0**.
+> **Last updated:** 2026-12-24, at **0.13.0**.
 >
 > This file tracks **forward-facing work only**. A finished item leaves. What already shipped is in
 > [`CHANGELOG.md`](../../CHANGELOG.md), release by release, with the measurement each claim rests
@@ -20,9 +20,10 @@ rekha + kashi + rupa, the frame arena, and the setu connection — `dh_client_co
 (`src/dh_client.cyr`) over setu's reference client. A consumer (crab) renders a real face with a
 frame costing the global heap **0 B** (0.10.0), a label is one bounded flatten operation (0.10.2),
 every dependency resolves from a published tag with its commit in `cyrius.lock` (0.10.3), the
-draw reads UTF-8 characters, not bytes, in both arms and the caret (0.10.4), the toolchain and all
-five deps sit on the cyrius 6.7.18 cut (0.11.1), and a window resize, a polled input event and a
-child append are each bounded, with a label drawn at the em it is measured at (0.12.0).
+draw reads UTF-8 characters, not bytes, in both arms and the caret (0.10.4), and a window resize, a
+polled input event and a child append are each bounded, with a label drawn at the em it is measured at
+(0.12.0). At 0.13.0 the toolchain and all five deps sit on the cyrius 6.7.24 cut, the system font is
+built once and not once per label, and routing an event costs the heap nothing.
 
 The present path is complete end to end, and the hardware half of it is not dhancha's to build:
 `dh_client_present` hands sadish's pixels to `setu_client_present`, which copies them into a
@@ -35,7 +36,9 @@ agnos 1.57.2's kernel-owned `/fonts/default.ttf` (Liberation Sans via rekha 0.3.
 listed both as *blocked on a sibling*; neither was — see CHANGELOG 0.10.4.
 
 What remains is **scheduled** (a booked bite with a consumer waiting), **pinned** (real, evidenced,
-unscheduled), or an explicit **non-goal**. Nothing is blocked on a sibling at this release.
+unscheduled), or an explicit **non-goal**. No scheduled item is blocked on a sibling at this release.
+Pinned below and a sibling's to repair: setu's wait on agnos, sadish's accumulator, and three of the four
+blocks that a caller's allocation scope takes away.
 
 ---
 
@@ -43,10 +46,10 @@ unscheduled), or an explicit **non-goal**. Nothing is blocked on a sibling at th
 
 ### The compositor-connected loop
 
-`dh_run` (`src/event.cyr:793`) pumps an in-memory `DhQueue` until it drains; its own header says
+`dh_run` (`src/event.cyr:822`) pumps an in-memory `DhQueue` until it drains; its own header says
 what replaces that: *"the compositor-connected loop (block on the native protocol fd, decode wire
 events into DhEvents, run layout + present when dirty) replaces the empty-check branch with an fd
-wait; the dispatch core is the same"* (`src/event.cyr:790-792`), and `src/event.cyr:17-20` still
+wait; the dispatch core is the same"* (`src/event.cyr:819-821`), and `src/event.cyr:17-20` still
 calls the fd source *"a later bite"* and names the queue as the seam it will feed. The two halves it
 needs already exist: `dh_client_next_event` / `dh_client_poll_event` decode a setu frame into a
 `DhEvent` (`src/setu_input.cyr`, `dh_setu_read_event` / `dh_setu_poll_event`), and
@@ -79,32 +82,51 @@ needs; when one does, the design rule above is the whole of the requirement.
 
 ## Pinned — real, evidenced, unscheduled
 
-- **Only what CP437 has, under kashi.** Since 0.10.4 every text walk decodes UTF-8
-  (`dh_text_decode`, `src/textinput.cyr`) and the bitmap arm maps the scalar to a cell through
-  kashi's own map (`dh_text_cp437`, `src/surface.cyr`, a seam since 0.10.5); a scalar with no cell —
-  Δ, CJK, emoji — draws '?', one cell wide. That is the built-in face's limit, not the decoder's: the
-  core this repo vendors holds the code page plus `…` and U+FFFD, and kashi's wider Unicode tables exist only
-  for runtime-loaded PSF fonts in its library face (`kashi_attach_unicode_table`), which this repo
-  does not vendor (`cyrius.cyml`, the `[deps.kashi]` ⛔). A consumer that needs more
-  than the code page under the system font needs a wider bitmap font first; under a scalable face
-  the scalar reaches rekha's cmap and the face answers.
-- **The system font re-initialises per label.** `dh_draw_text_ink`'s bitmap arm calls
-  `kashi_font_init()` unguarded (`src/surface.cyr:386`), and an init rewrites every glyph: 22 µs on
-  kashi's own bench table, so about 2 ms of a frame with 100 labels. It is safe, because kashi's init
-  writes fixed slots, and it is a one-line guard: `dh_text_cp437` already has it.
-- **On agnos, `dh_client_next_event` ends an idle app.** setu's default read has an 8 s deadline there
-  (`SETU_READ_DEFAULT_MS`) and none on Linux, and `dh_setu_read_event` (`src/setu_input.cyr:88`) turns
-  every failed read into -6, so 8 s of silence reads as the compositor leaving, and a loop that stops
-  on a negative stops (`programs/setu_session_demo.cyr:73`). crab polls, so nothing shipping hits it;
-  a retained-mode loop on agnos would, so this belongs with *The compositor-connected loop*. setu's
-  0.8.12 note names the tools: `setu_read_timed_out()` tells a timeout from an EOF, and
-  `setu_read_msg_ms(fd, m, -1)` waits indefinitely, by spinning on agnos. Whether to wait or to
-  surface the timeout is a design call, not a one-liner.
-- **`src/` compiles below this pin until crab moves.** crab builds `dist/dhancha.cyr` on cyrius 6.6.6
-  (`grep '^cyrius = ' ../crab/cyrius.cyml`), so no 6.7 syntax can land here yet: most would fail loudly
-  there, and a lone `!` would invert silently. CI's `No lone ! in src/` step holds the second case
-  (`.github/workflows/ci.yml`); retire it when no consumer is below 6.7.3.
-- **No kerning.** `dh_text_advance` (`src/surface.cyr:218`) is `rekha_char_advance_px` per
+- **Only what kashi's cells hold, under the system font.** The bitmap arm maps each scalar to a cell
+  through kashi's own map (`dh_text_cp437`, `src/surface.cyr`), and one with no cell — Δ, CJK, emoji —
+  draws '?', one cell wide. kashi 1.4.0 cleared part of this: dashes, curly quotes, bullets, arrows,
+  check marks, CP437's pictures and 91 aliases have cells since 0.13.0. What is left is the built-in
+  face's limit, not the decoder's: kashi's wider Unicode tables exist only for runtime-loaded PSF fonts
+  in its library face (`kashi_attach_unicode_table`), which this repo does not vendor (`cyrius.cyml`,
+  the `[deps.kashi]` ⛔). A consumer that needs more needs a wider bitmap font first; under a scalable
+  face the scalar reaches rekha's cmap and the face answers.
+- **On agnos the blocking read spins.** Since 0.13.0 `dh_client_next_event` waits there as it does on
+  Linux, and no longer ends an idle app after 8 s of silence. The wait is setu's (`setu_read_blk_ms`),
+  and on agnos it asks in a loop, preemptibly, so an idle app keeps a core busy. agnos can wait on a
+  channel since 1.57.18 and cyrius wraps it since 6.7.22 (`fd_wait_ready`); using it is on setu's own
+  roadmap. ⚠ The agnos arm has not been run: the wait is proven on Linux, with setu's deadline cut
+  short to stand in for agnos's (`programs/poll_test.cyr`).
+- **`src/` compiles below this pin until crab and puka move.** Both build `dist/dhancha.cyr` on cyrius
+  6.7.18 (`grep '^cyrius = ' ../crab/cyrius.cyml ../puka/cyrius.cyml`), so no syntax newer than that can
+  land here yet. It would fail loudly there. The silent case, a lone `!` below 6.7.3, has no consumer
+  left to meet, and its CI step went at 0.13.0.
+- **An allocation scope opens after the first poll and the first frame.** Since cyrius 6.7.19 a program
+  can send every `alloc` to a scope of its own (`alloc_push`) and take it all back at once. A block that a
+  library makes on first use and keeps goes back with it, and the next call uses it all the same. The
+  polled event and message were two such blocks and are static since 0.13.0; four are left. MEASURED at
+  0.13.0: the first use inside a scope, its arena reset and filled by the caller, then the same call again.
+  - **setu's input buffer** for a client, made by its first `dh_client_poll_event`: 40 B of the caller's
+    data overwritten. The blocking read has none. setu's to repair.
+  - **sadish's fill scratch**, made by the first scalable label, and made again by one that is wider or
+    has more edges than any before: 3,388 B overwritten for `Settings` in Liberation Sans at 32 px.
+    sadish's to repair.
+  - **rupa's default theme**, made by the first colour read when no theme was set: every colour then
+    comes out of the caller's data. rupa's to repair.
+  - **A surface's render target** (`_dh_surface_target`, `src/surface.cyr`), made by the first
+    `dh_surface_render` and again when the surface outgrows it: the second render faulted. The buffer
+    `dh_surface_pixels` hands out is made the same way. dhancha's own. It cannot be static, and making it
+    outside any scope takes `alloc_push(default_alloc())`, so it waits for the item above: crab and puka
+    build `src/` on 6.7.18, which has neither the call nor the fault.
+
+  Until then: poll once and draw one frame, the largest and most detailed there will be, before the first
+  scope opens. After that the same poll and frame in a scope overwrote nothing and drew the same pixels,
+  with the system font (`poll_test` holds it) and with Liberation Sans.
+- **A synthesized event is allocated.** `dh_emit` and `dh_emit_drag` (`src/event.cyr`) make their 56 B
+  event with `dh_event_new`, never freed, so a hover crossing costs 112 B and a drag 56 B for every
+  motion. The event a handler gets there may be kept for good today, and a stack copy would end that;
+  `dh_event_copy` is the way out when a consumer that uses `dh_dispatch` asks. crab does not
+  (`crab/src/app.cyr`), and neither does puka.
+- **No kerning.** `dh_text_advance` (`src/surface.cyr`) is `rekha_char_advance_px` per
   codepoint. rekha publishes pair kerning — `rekha_kern_pair_px`, `rekha_gpos_kern_pair`
   (`lib/rekha.cyr`, 0.6.5 / 0.6.6) — and nothing here reads it. A run's width and its caret would
   both move; `text_test`'s `hmtx` expectations and `text_arena_test` group G are the gates that
@@ -114,7 +136,7 @@ needs; when one does, the design rule above is the whole of the requirement.
   (`text_arena_test` B2: 6,176 B once for a 772 px run, 0 on the repeat). Documented at
   `src/surface.cyr` (*"THE ONE GLOBAL COST THAT SURVIVES WARM-UP"*) and sadish's, not ours; a
   zero-heap gate warms up at the widest run it will draw.
-- **A fixed arena that cannot hold a frame spills, silently.** `dh_falloc` (`src/widget.cyr:305`)
+- **A fixed arena that cannot hold a frame spills, silently.** `dh_falloc` (`src/widget.cyr:309`)
   falls back to `alloc()` when the arena refuses, by design (a 0 faults several layers away);
   `text_arena_test` B3 pins the identity `spill + arena_used == the frame`. The advice stands:
   `arena_new_growable`. A loud mode (refuse, or count the spills) is a fair ask nobody has made.
@@ -150,7 +172,7 @@ needs; when one does, the design rule above is the whole of the requirement.
 
 - A retained-mode consumer that wants `dh_run` on the transport fd → *The compositor-connected loop*.
 - A consumer naming the state a TREE or a miller browser must keep → the design rule above.
-- A non-ASCII label that CP437 cannot show, under the system font → *Only what CP437 has*.
+- A label the system font cannot show → *Only what kashi's cells hold*.
 
 ## Where to look for…
 

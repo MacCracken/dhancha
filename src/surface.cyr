@@ -249,12 +249,15 @@ fn dh_text_em_for(h): i64 {
 # font) and as two CP437 cells under kashi ('├' then 'ä') — and the caret disagreed with the bitmap
 # arm about it: `dh_text_char_index` counted one character, the draw spent two cells.
 #
-# THE BITMAP ARM NEEDS A MAP, because kashi's built-in face is a cell font (`kashi_glyph_row` takes
+# THE BITMAP ARM NEEDS A MAP, because kashi's built-in face is a cell font (`kashi_glyph_ptr` takes
 # the cell number). So a decoded scalar becomes a cell through `dh_text_cp437`, which since 0.10.5 is
 # kashi's map (`kashi_cp437_from_unicode`), not a second copy of it here: the CP437 code page (Latin-1
-# accents, box drawing, the Greek and maths cells), U+2302 at cell 0x7F, and kashi's two extension
-# cells, U+2026 at 0x100 and U+FFFD at 0x101. ASCII never reaches the map, and a scalar with no
-# cell for draws '?' — ONE cell, so the caret's character count still lands. A byte that is not part
+# accents, box drawing, the Greek and maths cells), U+2302 at cell 0x7F, and kashi's extension cells
+# from 0x100: U+2026 and U+FFFD, and since kashi 1.4.0 dashes, quotes, bullets, arrows and CP437's
+# pictures, to 0x12D. The same release lets one cell stand for several scalars: '╭' is drawn as '┌'.
+# ⚠ So a dash or a curly quote is now drawn, and looks nearly like its ASCII neighbour: two different
+# names can look the same. ASCII never reaches the map, and a scalar with no cell
+# draws '?' — ONE cell, so the caret's character count still lands. A byte that is not part
 # of a valid sequence is drawn as the raw CP437 cell it always was (`dh_text_decode` hands it back
 # with length 1), so a string of raw box-drawing bytes draws exactly as it did; only its bytes that
 # happen to spell a valid sequence change, and those were never text this arm could show right.
@@ -399,7 +402,9 @@ fn dh_draw_text_ink(sds, font, text, x, y, h, clx, cly, clw, clh, ink): i64 {
         # Bitmap path: blit the kashi VGA 8x16 SYSTEM font (full CP437, crisp +
         # monospace, matching the compositor chrome) directly into the sadish
         # surface. rekha (font != 0) stays for scalable TrueType when a .ttf loads.
-        kashi_font_init();
+        # ⛔ A CHECK, NOT A PLAIN CALL (0.13.0): an init writes every glyph of kashi's three fonts again,
+        # and this line runs once per label. Through 0.12.0 that was most of what a short label cost.
+        if (kashi_font_is_ready() == 0) { kashi_font_init(); }
         var sw = sd_surface_width(sds);
         var sstride = sd_surface_stride(sds) / 4;   # see canvas.cyr: width != stride when wrapped
         var sh2 = sd_surface_height(sds);
@@ -432,8 +437,12 @@ fn dh_draw_text_ink(sds, font, text, x, y, h, clx, cly, clw, clh, ink): i64 {
             }
             var kr = 0;
             if (kcp < 0) { kr = 16; }                  # a stray continuation byte: no cell, no advance
+            # One lookup per glyph, not one per row (0.13.0). ⚠ 0 IS "NO SUCH CELL" and must skip the
+            # rows: a C0 control reaches here as its own number, draws nothing, and still advances.
+            var kp = kashi_glyph_ptr(KASHI_FONT_VGA_8X16, kc);
+            if (kp == 0) { kr = 16; }
             while (kr < 16) {
-                var kb = kashi_glyph_row(0, kc, kr);   # KASHI_FONT_VGA_8X16 = 0; one row byte
+                var kb = load8(kp + kr);               # 16 row bytes, top first, bit 7 leftmost
                 var kcol = 0;
                 while (kcol < 8) {
                     if ((kb & (1 << (7 - kcol))) != 0) {
@@ -906,6 +915,11 @@ fn _dh_surface_target(surf, w, h): i64 {
 # every frame, forever. Measured against crab at 380x220: **334,432 B per frame**, which after
 # 0.9.13's fix was **81 % of the whole frame cost**. An immediate-mode toolkit that cannot repaint
 # without leaking a screenful cannot host an animation, a progress bar or a clock.
+#
+# ⚠ THE BUFFER COMES FROM `alloc`, ON THE FIRST RENDER AND WHEN THE SURFACE OUTGROWS IT, AND OUTLIVES THE
+# CALL. Made inside an allocation scope (`alloc_push`), it goes back with that scope while `surf` still
+# points at it, and the next render uses whatever is there by then. Render once, at the largest size,
+# before opening one.
 #
 # ⛔⛔ A SIZE CHANGE RE-USES THE BUFFER (0.12.0). Until 0.12.0 any change of extent abandoned the target
 # and allocated a new one, and there is no `free`. MEASURED, a drag through 500 sizes from 400x300 to

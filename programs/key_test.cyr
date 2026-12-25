@@ -317,5 +317,11 @@ fn main(): i64 {
     return g_fails;
 }
 
-fn _entry(): i64 { syscall(SYS_EXIT, main()); return 0; }
+fn _entry(): i64 {
+    var r = main();
+    # A count of 256 would leave as 0.
+    if (r > 255) { r = 255; }
+    syscall(SYS_EXIT, r);
+    return 0;
+}
 _entry();

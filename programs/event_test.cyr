@@ -120,6 +120,27 @@ fn h_bubble(wgt, ev): i64 {
     return 0;
 }
 
+# nest: a capture handler that dispatches another event, down another tree, before it lets its own go on.
+var g_nest_to = 0;
+var g_nest_ev = 0;
+fn h_nest(wgt, ev): i64 {
+    dh_propagate(g_nest_to, g_nest_ev);
+    return 0;
+}
+
+# order: the widgets a bubble reached, in the order it reached them.
+var g_seen_n = 0;
+var g_seen: i64[4];
+fn h_order(wgt, ev): i64 {
+    if (g_seen_n < 4) { store64(&g_seen + g_seen_n * 8, wgt); }
+    g_seen_n = g_seen_n + 1;
+    return 0;
+}
+
+# many: counts, and nothing else.
+var g_many = 0;
+fn h_many(wgt, ev): i64 { g_many = g_many + 1; return 0; }
+
 # drag: counts each drag phase + records the drop source; also counts
 # ACTIVATE so a test can prove a drag did NOT produce a click.
 fn h_drag(wgt, ev): i64 {
@@ -584,6 +605,80 @@ fn main(): i64 {
     rupa_motion_set_reduced(0);
     check(dh_widget_motion_ms(mw), 400);
 
+    # ── U) ROUTING AN EVENT COSTS THE HEAP NOTHING (0.13.0) ──
+    # It was 2,048 B for every event routed and for every Tab, never freed. An event that this one causes
+    # still costs its 56 B (`dh_emit`), so the key here activates nothing.
+    dh_reset_input();
+    dh_focus_set(child);
+    var caps = g_cap;
+    var hk = dh_event_new(KEY);
+    dh_event_set_payload(hk, 66, 0);
+    var u0 = alloc_used();
+    var ui = 0;
+    while (ui < 50) { dh_dispatch(root3, hk); ui = ui + 1; }
+    check(alloc_used() - u0, 0);
+    check(g_cap - caps, 50);                    # and each one was routed
+    dh_focus_set(ba);
+    var htab = dh_event_new(KEY);
+    dh_event_set_payload(htab, DH_KEY_TAB, 0);
+    u0 = alloc_used();
+    ui = 0;
+    while (ui < 50) { dh_dispatch(root2, htab); ui = ui + 1; }
+    check(alloc_used() - u0, 0);
+    check(dh_focus_get(), bc);                  # 50 steps round three: ba -> bc
+
+    # A handler may dispatch from inside a dispatch: the outer route is still its own afterwards.
+    var n0 = dh_widget_new(BOX);
+    var n1 = dh_widget_new(BOX);
+    var n2 = dh_widget_new(BOX);
+    dh_widget_add_child(n0, n1);
+    dh_widget_add_child(n1, n2);
+    dh_widget_set_capture_handler(n0, &h_nest);
+    dh_widget_set_handler(n0, &h_order);
+    dh_widget_set_handler(n1, &h_order);
+    dh_widget_set_handler(n2, &h_order);
+    g_nest_to = child;
+    g_nest_ev = dh_event_new(FOCUS);
+    dh_propagate(n2, dh_event_new(FOCUS));
+    check(g_seen_n, 3);
+    check(load64(&g_seen), n2);
+    check(load64(&g_seen + 8), n1);
+    check(load64(&g_seen + 16), n0);
+
+    # ⚠ A TREE DEEPER THAN A ROUTE IS LONG: the 256 nodes nearest the target are visited and the rest are
+    # not, and nothing is written past the 256th.
+    var deep = dh_widget_new(BOX);
+    dh_widget_set_handler(deep, &h_many);
+    var di = 1;
+    while (di < 300) {
+        var dw = dh_widget_new(BOX);
+        dh_widget_set_handler(dw, &h_many);
+        dh_widget_add_child(deep, dw);
+        deep = dw;
+        di = di + 1;
+    }
+    dh_propagate(deep, dh_event_new(FOCUS));
+    check(g_many, 256);
+    # Tab lists the first 256 focusable widgets: back from nowhere is the 256th of 300.
+    var wide = dh_widget_new(WINDOW);
+    var w256 = 0;
+    di = 1;
+    while (di <= 300) {
+        var fw = dh_widget_new(BUTTON);
+        dh_widget_add_child(wide, fw);
+        if (di == 256) { w256 = fw; }
+        di = di + 1;
+    }
+    dh_focus_set(0);
+    dh_focus_advance(wide, 1);
+    check(dh_focus_get(), w256);
+    # ...and forward from there wraps to the first. ⚠ This step is what holds the list's length: on x86_64
+    # one too short is written past, over `backward`, and the step then goes back to the 255th. The step
+    # above cannot tell, since it goes back anyway.
+    dh_focus_advance(wide, 0);
+    check(dh_focus_get(), dh_widget_first_child(wide));
+    dh_reset_input();
+
     if (g_fails == 0) {
         var ok = "event_test: PASS (routing, hover, activate, tab, capture, drag-drop, clip, refusal, motion)\n";
         syscall(1, 1, ok, strlen(ok));
@@ -595,4 +690,6 @@ fn main(): i64 {
 }
 
 var exit_code = main();
-syscall(60, exit_code);
+# A count of 256 would leave as 0.
+if (exit_code > 255) { exit_code = 255; }
+syscall(SYS_EXIT, exit_code);

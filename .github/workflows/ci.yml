@@ -27,8 +27,10 @@ jobs:
           set -e
           CYRIUS_VERSION="$(grep '^cyrius = ' cyrius.cyml | head -1 | sed 's/cyrius = "\(.*\)"/\1/')"
           echo "Installing Cyrius $CYRIUS_VERSION"
-          curl -sSf https://raw.githubusercontent.com/MacCracken/cyrius/main/scripts/install.sh | \
-            CYRIUS_VERSION="$CYRIUS_VERSION" sh
+          # Download, then run: with `curl | sh` a failed download is an empty script, and sh exits 0 on it.
+          curl -sSf --retry 5 --retry-all-errors -o "$RUNNER_TEMP/install.sh" \
+            https://raw.githubusercontent.com/MacCracken/cyrius/main/scripts/install.sh
+          CYRIUS_VERSION="$CYRIUS_VERSION" sh "$RUNNER_TEMP/install.sh"
           echo "$HOME/.cyrius/bin" >> "$GITHUB_PATH"
 
       - name: Resolve dependencies
@@ -39,20 +41,6 @@ jobs:
           rm -rf lib
           mkdir lib
           cyrius deps
-
-      - name: No lone ! in src/
-        # ⛔ src/ ships as dist/dhancha.cyr, and each consumer compiles that on ITS pin: crab is on 6.6.6.
-        # Below cyrius 6.7.3 the lexer DROPS a lone `!`, so `if (!ok)` compiles as `if (ok)`, with no
-        # warning, and no build here can see it because this repo's own pin reads `!` correctly.
-        # Measured, one source: exits 7 on 6.6.6 and 6.6.20, 3 on 6.7.9. Spell it `(x == 0)`.
-        # Retire this once no consumer is below 6.7.3. The pattern reads code before any `#` or `"` on
-        # the line, so comments and strings are safe, and `!=` is not matched.
-        run: |
-          if grep -nE '^[^#"]*![^=]' src/*.cyr; then
-            echo "ERROR: a lone ! in src/ is silently dropped by consumers below cyrius 6.7.3."
-            exit 1
-          fi
-          echo "no lone ! in src/"
 
       - name: Lint
         # Hard gate: any `warn` line (warning or untracked-deferral) fails CI.

@@ -17,6 +17,11 @@
 
 include "src/lib.cyr"
 
+# ⚠ THE FIRST GLOBAL AFTER src/: a check measures the message store up to it. A single word, because an
+# array starts on a multiple of 16 and would hide a store one word short.
+var g_behind = 0;
+# What a store too short is written into. In its place the failure count would be erased, and the suite pass.
+var g_spill: i64[16];
 var g_fails = 0;
 var g_n = 0;
 
@@ -71,11 +76,94 @@ fn seed(c, msg): i64 {
     return n;
 }
 
+# Bytes of the `n` at `p` that are no longer the caller's 0x5A.
+fn trodden(p, n): i64 {
+    var t = 0;
+    var i = 0;
+    while (i < n) {
+        if (load8(p + i) != 0x5A) { t = t + 1; }
+        i = i + 1;
+    }
+    return t;
+}
+
 fn main(): i64 {
     alloc_init();
     var live = mk_pair();
     if (live == 0) { return 1; }
     g_live_fd = load64(live);
+
+    # ---- ⛔⛔ THE FIRST POLL OF THE PROCESS, INSIDE A CALLER'S SCOPE (0.13.0) ------------------
+    # ⚠ IT MUST STAY FIRST: what it catches happened once, when the toolkit's own event and message were
+    # made on first use. Since cyrius 6.7.19 a caller can send every `alloc` to a scope of its own, and
+    # both blocks then died with that scope while two globals still pointed at them: the next poll wrote
+    # 136 B over whatever the caller had put there since, 56 for the event and 80 for the message.
+    # ⚠ dhancha's TWO BLOCKS ONLY. `mk_client` makes the client's input buffer here, before the scope; as
+    # setu connects a client, the first poll makes it. The poll and the frame below are about that.
+    var sc = mk_client();
+    var sal = arena_allocator(65536);
+    check(alloc_push(sal), 0);
+    seed(sc, setu_input_key(7, 65, 1));
+    check(ev_a(dh_setu_poll_event(sc)), 65);
+    check(alloc_pop(), 0);
+    arena_reset(allocator_state(sal));
+    var mine = arena_alloc(allocator_state(sal), 4096);
+    memset(mine, 0x5A, 4096);
+    seed(sc, setu_input_key(7, 66, 1));
+    check(ev_a(dh_setu_poll_event(sc)), 66);
+    check(trodden(mine, 4096), 0);
+
+    # ---- ⛔ EACH STORE IS AS LONG AS WHAT IS WRITTEN INTO IT ------------------------------------
+    # A store too short passes everything above: the rest of the write lands on the global behind it, and
+    # nothing faults. Zeroed globals lie in the order they are declared, so a store's length is the
+    # distance to the next one: `_dh_running` behind the event, `g_behind` behind the message.
+    check(&_dh_running - &_dh_ev_store, DH_E_SOURCE + 8);
+    check(DH_E_SOURCE + 8, 56);
+    check(&g_behind - &_dh_msg_store, SETU_MSG_SIZE);
+    check(SETU_MSG_ARGS + SETU_MAX_ARGS * 8, SETU_MSG_SIZE);
+
+    # ---- ⚠ WHAT A SCOPE STILL ASKS OF ITS CALLER: ONE POLL AND ONE FRAME BEFORE IT (0.13.0) ------
+    # Four more blocks are made on first use, kept, and lost with the scope they were made in (roadmap, *An
+    # allocation scope opens after the first poll and the first frame*). Three are met here: setu's input
+    # buffer for a client, rupa's default theme and a surface's render target; the fourth is sadish's, for a
+    # scalable label. This holds the way round it: after a poll and a frame outside, the same in a scope
+    # leaves nothing behind that is used again.
+    var cp = mk_pair();
+    var cold = mk_client_on(load64(cp));
+    store64(cold + SETU_C_INBUF, 0);             # as setu_client_connect leaves it
+    var froot = dh_widget_new(WINDOW);
+    dh_widget_set_layout(froot, BOX_V);
+    var flab = dh_widget_new(LABEL);
+    dh_widget_set_text(flab, "Settings");
+    dh_widget_set_pref(flab, 0, 24);
+    dh_widget_add_child(froot, flab);
+    var fsurf = dh_surface_new(120, 24);
+    dh_surface_set_root(fsurf, froot);
+    dh_layout_apply(froot, 120, 24);
+    setu_send(load64(cp + 8), setu_input_key(7, 70, 1));
+    check(ev_a(dh_client_poll_event(cold)), 70);
+    var fbytes = 120 * 24 * 4;
+    var first = alloc(fbytes);
+    memcpy(first, sd_surface_pixels(dh_surface_render(fsurf, 0)), fbytes);
+    var inked = 0;
+    var fi = 0;
+    while (fi < fbytes) {
+        if (load32(first + fi) != load32(first)) { inked = inked + 1; }
+        fi = fi + 4;
+    }
+    check(inked > 0, 1);                         # ⚠ NON-VACUITY: the label is in the picture
+    check(alloc_push(sal), 0);
+    setu_send(load64(cp + 8), setu_input_key(7, 71, 1));
+    check(ev_a(dh_client_poll_event(cold)), 71);
+    dh_surface_render(fsurf, 0);
+    check(alloc_pop(), 0);
+    arena_reset(allocator_state(sal));
+    mine = arena_alloc(allocator_state(sal), 32768);
+    memset(mine, 0x5A, 32768);
+    setu_send(load64(cp + 8), setu_input_key(7, 72, 1));
+    check(ev_a(dh_client_poll_event(cold)), 72);
+    check(memeq(sd_surface_pixels(dh_surface_render(fsurf, 0)), first, fbytes), 1);
+    check(trodden(mine, 32768), 0);
 
     # ---- an idle connection yields 0, and does NOT block ----------------------------------
     var idle = mk_client();
@@ -188,9 +276,9 @@ fn main(): i64 {
     # heap once per wakeup forever, and anything repainting without input grew it at the repaint rate
     # (~4.8 KB/s at 60 Hz). It was the last unbounded per-cycle allocation in the render/input loop
     # after 0.9.13-0.9.15 took the frame itself to zero.
-    # ⚠ WARM UP FIRST. The scratch message and the client's inbuf are both allocated on FIRST use, so
-    # measuring from a cold client would report their one-time cost as a per-poll one — which is the
-    # shape of measurement that makes a real fix look broken.
+    # ⚠ WARM UP FIRST. setu allocates a client's inbuf on FIRST use, so measuring from a cold client
+    # would report that one-time cost as a per-poll one — which is the shape of measurement that makes a
+    # real fix look broken. (The scratch message was the other such block until 0.13.0.)
     var idle2 = mk_client();
     check(dh_setu_poll_event(idle2), 0);
     var p0 = alloc_used();
@@ -204,10 +292,10 @@ fn main(): i64 {
     check(not_idle, 0);                          # ...and they WERE idle, not the error path
 
     # ---- ⭐⭐ NOR DOES A BUSY ONE (0.12.0) -----------------------------------------------------------
-    # 56 B per input frame, permanently, was the last allocation on the input path.
+    # 56 B per input frame, permanently, until then.
     var busy = mk_client();
     seed(busy, setu_input_key(7, 65, 1));
-    check(ev_kind(dh_setu_poll_event(busy)), KEY);    # warm the inbuf and the one event
+    check(ev_kind(dh_setu_poll_event(busy)), KEY);    # warm the inbuf
     var busyspent = 0;
     var bi = 0;
     while (bi < 1000) {
@@ -244,31 +332,27 @@ fn main(): i64 {
     check(load64(cev2 + DH_E_CONSUMED), 0);
     check(load64(cev2 + DH_E_TARGET), 0);
 
-    # ⚠ OUT OF MEMORY ON THE FIRST EVENT: the frame is dropped, not written through 0, and the next is read.
+    # ⭐ A FULL HEAP LOSES NO EVENT (0.13.0): the poll asks it for nothing. Until then a first event that
+    # could not be allocated was dropped.
     var oc = mk_client();
-    seed(oc, setu_input_key(7, 30, 1));
-    check(dh_setu_poll_event(oc) != 0, 1);                # warm the inbuf: it allocates too
     seed(oc, setu_input_key(7, 31, 1));
-    var oev = _dh_ev_scratch;
-    _dh_ev_scratch = 0;
     var oamax = ALLOC_MAX;
     ALLOC_MAX = 16;
-    check(dh_setu_poll_event(oc), 0);
+    check(alloc(56), 0);                         # it really refuses
+    check(ev_a(dh_setu_poll_event(oc)), 31);
     ALLOC_MAX = oamax;
-    _dh_ev_scratch = oev;
-    seed(oc, setu_input_key(7, 32, 1));
-    check(ev_a(dh_setu_poll_event(oc)), 32);
 
-    # ⚠ A CONFIGURE followed by a CLOSE through the SHARED scratch — the sequence that would expose
-    # stale args if anything read past `argc`.
+    # ⚠ A CONFIGURE followed by a CLOSE through the SHARED scratch — the sequence in which a stale arg
+    # would show, if one were left and anything read past `argc`.
     # ⛔ THESE CHECKS DO **NOT** PIN THE SCRATCH'S ZEROING, AND SAYING SO IS THE POINT. They were
     # written believing they did; mutation says otherwise — removing the zeroing from
     # `dh_setu_msg_scratch` leaves this file green. It cannot fail, because `dh_setu_map_input` maps
     # `SETU_CLOSE` with a literal `a = 0; b = 0;` rather than by reading the message, and every kind
-    # that DOES read an arg has that arg guaranteed present by `setu_decode`'s argc-vs-kind check.
-    # ⇒ The zeroing is **unexercised defence, measured not assumed**: it removes a dependency on
-    # setu's argc validation staying correct, and costs ten stores. What these lines really pin is
-    # the mapping and the ordering across a reused buffer, which is worth having on its own.
+    # that DOES read an arg has that arg guaranteed present by `setu_decode`'s argc-vs-kind check. And
+    # `setu_decode` zeroes the slots a kind does not use, so there is no stale arg to find.
+    # ⇒ The zeroing is **unexercised defence, measured not assumed**: it removes a dependency on what
+    # setu clears and checks, and costs ten stores. What these lines really pin is the mapping and the
+    # ordering across a reused buffer, which is worth having on its own.
     var reuse = mk_client();
     seed(reuse, setu_configure(7, 1280, 720, 0));
     seed(reuse, setu_close(7));
@@ -303,6 +387,36 @@ fn main(): i64 {
     sys_close(load64(rst + 8));
     check(dh_client_poll_event(rc2), 0 - 6);
 
+    # ---- ⛔⛔ THE BLOCKING READ OUTWAITS setu's DEADLINE (0.13.0) ------------------------------
+    # agnos gives setu's default read 8 s and Linux gives it none, so on agnos 8 s without a key came back
+    # as -6, "the compositor is gone", and a loop that ends on a negative ended an idle app. The deadline is
+    # a variable, so this stands in for agnos: 30 ms of it, and a key that takes 200.
+    # ⚠ The child holds the only peer end, so a child that dies is an EOF here and not a hang.
+    var slow = mk_pair();
+    var dflt = SETU_READ_DEFAULT_MS;
+    SETU_READ_DEFAULT_MS = 30;
+    # ⚠ NON-VACUITY: setu's own default read does give up, and says the connection is still good.
+    var tm = setu_msg_new();
+    check(setu_read_msg(load64(slow), tm), 0 - 6);
+    check(setu_read_timed_out(), 1);
+    var kid = sys_fork();
+    if (kid == 0) {
+        sys_close(load64(slow));
+        sleep_ms(200);
+        setu_send(load64(slow + 8), setu_input_key(7, 77, 1));
+        syscall(SYS_EXIT, 0);
+    }
+    check(kid > 0, 1);
+    sys_close(load64(slow + 8));
+    var slowc = mk_client_on(load64(slow));
+    var late = dh_client_next_event(slowc);
+    check(ev_kind(late), KEY);
+    check(ev_a(late), 77);
+    check(dh_client_next_event(slowc), 0 - 6);                # the child is gone, and that is still said
+    SETU_READ_DEFAULT_MS = dflt;
+    var kst[8];
+    check(sys_waitpid(kid, &kst, 0), kid);
+
     # An fd that was never a connection is an error too, not an idle channel.
     check(dh_setu_poll_event(mk_client_on(0 - 1)), 0 - 6);
 
@@ -310,4 +424,6 @@ fn main(): i64 {
 }
 
 var rc = main();
-syscall(60, rc);
+# A count of 256 would leave as 0.
+if (rc > 255) { rc = 255; }
+syscall(SYS_EXIT, rc);

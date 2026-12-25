@@ -104,7 +104,8 @@ fn dh_canvas_clip_rect(wgt, clx, cly, clw, clh, out): i64 {
 # ⚠ This stack has now paid that bill twice (kashi glyph text, and the coverage-blend colour), which
 # is why the conversion lives HERE rather than in each app that owns an RGB buffer.
 fn dh_canvas_blit_rgb24(wgt, sds, src, sw, sh, clx, cly, clw, clh): i64 {
-    var r4 = alloc(32);
+    var rect[32];                          # x, y, w, h; 32 B of the heap per blit until 0.13.0
+    var r4 = &rect;
     if (dh_canvas_clip_rect(wgt, clx, cly, clw, clh, r4) == 0) { return 0; }
     var dx = load64(r4);
     var dy = load64(r4 + 8);

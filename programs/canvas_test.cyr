@@ -158,6 +158,16 @@ fn main(): i64 {
     # pixels early — inside row 0's padding — and this cell would still hold the fill pattern.
     check(load32(own + (4 * pad_stride + 2) * 4) & 0xFFFFFFFF != 0x11223344, 1);
     check(load32(own + (3 * pad_stride + 40) * 4) & 0xFFFFFFFF, 0x11223344);  # padding untouched
+    # A canvas that blits every frame costs the heap nothing (0.13.0); it was 32 B a blit.
+    var heap0 = alloc_used();
+    var frames = 0;
+    var rows = 0;
+    while (frames < 100) {
+        rows = rows + dh_canvas_blit_rgb24(cw, wsurf, src, 4, 2, 0, 0, 40, 20);
+        frames = frames + 1;
+    }
+    check(rows, 200);
+    check(alloc_used() - heap0, 0);
     # A wrap over a null buffer or a degenerate size refuses rather than handing back a live header.
     check(dh_surface_wrap(0, 10, 10, 10), 0);
     check(dh_surface_wrap(own, 0, 10, 10), 0);
@@ -167,4 +177,6 @@ fn main(): i64 {
 }
 
 var rc = main();
-syscall(60, rc);
+# A count of 256 would leave as 0.
+if (rc > 255) { rc = 255; }
+syscall(SYS_EXIT, rc);

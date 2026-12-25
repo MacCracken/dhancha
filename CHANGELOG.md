@@ -5,6 +5,136 @@ All notable changes to dhancha are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.13.0] - 2026-12-24 — the system font is built once, not once per label
+
+A label under the system font rebuilt kashi's whole font before it drew. It is now built once, and with the
+new toolchain a short label takes about a tenth of the time it took at 0.12.0. Routing an event to a widget
+cost 2,048 B of a heap with no `free`, and costs nothing now; each event it causes, for a hover or a click,
+still costs 56 B. The toolchain moves 6.7.18 → 6.7.24 and all five deps move to the tags cut for it. It is a
+minor release because three answers change, and they are listed first.
+
+### Changed — read these if you consume dhancha
+
+**On agnos, `dh_client_next_event` waits for an event.** setu's default read gives up after 8 s there and
+never on Linux, so on agnos 8 s without input came back as -6, "the compositor is gone", and a loop that
+ends on a negative ended an idle app. It now waits as long as it takes on both targets, and -6 means what
+its comment says. crab and puka call neither it nor `dh_setu_read_event`. ⚠ The wait itself is setu's and
+still spins on agnos. ⚠ Proven on Linux, with setu's deadline cut to 30 ms to stand in for agnos's, and
+not run on agnos.
+
+**The system font draws 135 more characters.** kashi 1.4.0 gave cells to dashes, curly quotes, bullets,
+arrows, check marks and CP437's pictures, and lets one cell stand for several characters: '╭' is drawn
+as '┌'. All of them drew '?' until now. ⚠ A name with an en dash or a curly quote now looks nearly like
+its ASCII neighbour, so text a user is asked to approve should not rely on the picture alone.
+
+**A TrueType glyph is placed by its side bearing** (rekha 1.2.2), as FreeType does. By rekha's count on
+this host's fonts it moves 4 % of the outlines, each by one font unit. ⚠ A face built by hand for a test
+needs its `hmtx` bearings filled in. Three suites here had zeros under outlines that start at 10 and 100,
+and two of them failed on it. With the bearings those outlines have, `text_arena_test` prints exactly what
+it printed at 0.12.0.
+
+⛔ **The setu floor is 0.8.12**, the first with `setu_read_msg_ms`. crab and puka are on 0.9.1.
+
+### Fixed
+
+- **The bitmap arm builds the font once** (`dh_draw_text_ink`, `src/surface.cyr`) and looks a glyph up
+  once, not once per row. An empty label paid the rebuild too.
+- **The one event and the one message are static** (`src/event.cyr`, `src/setu_input.cyr`). They were heap
+  blocks made on the first poll and kept in globals. Since cyrius 6.7.19 a program can send every `alloc`
+  to a scope of its own (`alloc_push`), and a first poll inside one left both globals pointing into memory
+  the scope then gave back. SHOWN before the repair: the second poll wrote 136 B over the caller's data, 56
+  for the event and 80 for the message. A first event is also no longer lost when the heap is full.
+  ⛔ **A scope still has to open after the first poll and the first frame.** Four more blocks are made on
+  first use, kept, and lost with the scope they were made in: setu's input buffer for a client, sadish's
+  scratch for a scalable label, rupa's default theme, and dhancha's own render target for a surface. The
+  roadmap has what each one does and what it waits for. After one poll and one frame outside, as large and
+  as detailed as any to come, the same in a scope loses nothing: 0 B overwritten and the same pixels. crab
+  and puka cannot meet it, since their cyrius 6.7.18 has no such scopes.
+- **Routing an event costs the heap nothing.** `dh_propagate` and `dh_focus_advance` each took a 2,048 B
+  list from the heap per call, and `dh_canvas_blit_rgb24` 32 B per blit. All three are on the stack. A
+  comment in 0.12.0 called the polled event the last allocation on the input path; it was not. ⚠ Each event
+  that a dispatch causes still costs 56 B: one for Enter on a focused button, two for a motion from one
+  button to the next. `dh_emit` and `dh_emit_drag` allocate it, and the roadmap says why.
+- **The programs end in `SYS_EXIT`.** 17 of them ended in a literal 60, which is `winsize` on agnos. The 16
+  that build for agnos each ran `main` a second time there and took that result, and 0.12.0's `event_test`
+  and `text_arena_test` fail for it. Every suite that exits with its failure count now holds it at 255,
+  since 256 leaves as 0.
+- **`font_render_test` checks something**: each label must draw. It writes its picture to `build/`.
+- **CI and the release download cyrius's installer before running it.** Piped into `sh`, a failed download
+  was an empty script that passed.
+
+### Changed — each dep to its latest tag
+
+| dep | from | to | what reaches this repo |
+|---|---|---:|---|
+| sadish | 0.12.1 | **0.12.2** | no pixel moves |
+| rupa | 0.2.1 | **0.2.2** | its version stamp |
+| rekha | 1.1.2 | **1.3.1** | the side bearing above; the five names called here keep their arity |
+| kashi | 1.3.0 | **1.5.0** | the characters above; no glyph that drew before moves |
+| setu | 0.9.1 | **0.9.2** | a client record is 320 B; on Linux a resize is refused with -45 while 32 replaced buffers wait |
+
+**39 lock entries, 5 commit-pinned** — sadish `df1e858`, rupa `8865e0a`, rekha `5d83b7a`, kashi `e175547`,
+setu `17ad8bf`. cyrius's `alloc_scope` and `mmap` modules are new in it. cyrius prints one `note:` that
+sadish 0.12.1, which rekha names, is not used: this manifest's 0.12.2 is.
+
+**308 installed faces draw the same.** Every seventh TTF and OTF file under `/usr/share/fonts`, those of 20
+MB and more left out (250 and 58), a 40-character ASCII run at 12, 16, 24 and 32 px, 0.12.0 on its own pins
+against this tree: 1,232 frames, none blank, all byte-identical.
+
+### Measured
+
+`dh_draw_text_ink` with the system font on a 400x44 surface, `CYRIUS_DCE=1`, fastest of 75 batches of
+2,000 calls over five alternating runs. ⚠ The machine was busy, so read the ratios.
+
+| label | 0.12.0 | 0.12.0's source on the new pins | 0.13.0 |
+|---|---:|---:|---:|
+| empty | 45.5 µs | 30.0 µs | **0.03 µs** |
+| `Settings` | 57.9 µs | 37.0 µs | **5.5 µs** |
+| 40 characters | 108.3 µs | 61.3 µs | **27.9 µs** |
+
+A label with an accent, '…', an unmapped character, DEL and a control byte, clipped mid-glyph, gives the
+same pixel digest in all three.
+
+| | 0.12.0 | 0.13.0 |
+|---|---:|---:|
+| heap to route one event to a widget, before what the event itself causes | 2,048 B | **0 B** |
+| smoke, `CYRIUS_DCE=1` | 43,760 B | **12,808 B** |
+| smoke for agnos, `CYRIUS_DCE=1` | 44,200 B | **12,760 B** |
+| `text_test`, no DCE | 715,560 B | **598,776 B** |
+
+The sizes come from the new pins: 0.12.0's source on them gives the same figures for the smoke and for
+`text_test`.
+
+### Tests
+
+All 20 suites pass, with no compiler, lint or format warning. `text_utf8_test` counts 210 scalars that
+reach a CP437 cell where it counted 128: 82 of kashi's 91 aliases name one. Built for agnos, 19 of the 20
+run under the mirshi emulator and pass; `poll_test` needs Linux sockets and does not build there, as
+before. The changes in `src/` were undone or turned round one at a time, 23 mutants, and a suite failed on
+every one. `poll_test` also measures the two static stores now: one a word too short is written past, over
+the global behind it, and passed every other check. `event_test` holds the length of the two 256-slot lists
+that moved to the stack, on x86_64, where CI runs it. With either one 16 B shorter, the smallest cut that
+changes the binary, it fails: the route faults, and a Tab forward steps back. ⚠ Two things no suite holds:
+the zeroing of the polled message, which setu's own makes redundant, and the size of the four words a blit
+keeps on the stack.
+
+**CI's `No lone ! in src/` step is retired**, by its own rule: it guarded consumers below cyrius 6.7.3, and
+crab and puka are both on 6.7.18. `src/` still has to compile there, so nothing newer can be used in it.
+
+### Consumer proof
+
+The released crab 0.11.4 and puka 0.7.3, each on its own pin (cyrius 6.7.18), built against this bundle
+through a local `path` override: once with the dep tags they declare, once with this release's.
+
+| consumer | as released | this bundle | and this release's dep tags | tests |
+|---|---:|---:|---:|---|
+| crab, Linux | 390,456 B | 390,584 B | 426,040 B | all pass, 251 + 2,536 checks and `render_test`'s 55 |
+| crab, agnos | 663,408 B | 663,536 B | 699,000 B | built, not run |
+| puka, Linux | 1,436,232 B | 1,453,000 B | 1,463,688 B | all 20 files pass |
+| puka, agnos | 1,423,024 B | 1,439,784 B | 1,450,472 B | built, not run |
+
+crab's 640x220 render dump is byte-identical in all three. puka's released build is on dhancha 0.11.1.
+
 ## [0.12.0] - 2026-11-08 — what crab's audit found in the toolkit
 
 crab 0.11.2's P(-1) audit traced four of its findings into this repo: a permanent screenful for every

@@ -45,4 +45,6 @@ fn main(): i64 {
 }
 
 var exit_code = main();
-syscall(60, exit_code);
+# A count of 256 would leave as 0.
+if (exit_code > 255) { exit_code = 255; }
+syscall(SYS_EXIT, exit_code);

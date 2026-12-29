@@ -5,6 +5,32 @@ All notable changes to dhancha are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.14.0] - 2026-12-28 — copy, cut and paste in a text field
+
+A TEXTINPUT takes Ctrl+C, X and V, for an app that says where they go. An app that does not is not changed: the keys
+reach its handlers and nothing else, as before.
+
+### Added
+
+- **`dh_clipboard_set(ctx, copy, paste, due)`**: three functions of whoever has the connection. The toolkit has no
+  clipboard and no protocol for one. cylander's `cyl_copy`, `cyl_paste` and `cyl_due` fit as they are, on aethersafha
+  and on Wayland. `dh_clipboard_copy` copies for a widget that is no field.
+- **`DH_EV_PASTE`**, the text that was asked for. It comes when the other program has given it, which may be later, and
+  it goes to the widget that asked if that still has the focus. A handler may take it. Otherwise a field puts it in.
+- `dh_text_copy`, `dh_text_cut`, `dh_paste_ask`, `dh_text_paste` and `dh_text_paste_len` for the app.
+- `dh_loop_run` waits no longer than `due` says.
+
+### Worth knowing
+
+- **A paste goes in whole or not at all.** One that has no room changes nothing, the selection included, and
+  `DH_EV_PASTE` stays unconsumed, so an app can say so. A number cut in half is another number.
+- **A field has one line**: a line's end and a tab become a space, line ends at the very end go, and so do control
+  characters.
+- **What was not copied is not cut.**
+- KEY from `dh_setu_map_input` has 1 or 0 in `b`, also where setu 0.10.0 says in a second bit that Ctrl is held.
+
+setu moves 0.9.2 → 0.10.0. Nothing of this has run on AGNOS. `clip_test` is new.
+
 ## [0.13.1] - 2026-12-28 — an app that keeps its tree: keys as characters, a field to edit in, a loop
 
 What a program needs that builds its widgets once and changes them in handlers. abacus is the first, and

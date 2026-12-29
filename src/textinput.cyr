@@ -473,6 +473,142 @@ fn dh_text_set(w, s): i64 {
     return n;
 }
 
+# ---- the clipboard (0.14.0) ----
+#
+# ⛔ THE TOOLKIT HAS NO CLIPBOARD. It has three functions of whoever has the connection, so a desktop's protocol
+# stays out of here, as it stays out of the loop. cylander's `cyl_copy`, `cyl_paste` and `cyl_due` are these three
+# as they are.
+var _dh_clip_ctx = 0;
+var _dh_clip_copy = 0;
+var _dh_clip_paste = 0;
+var _dh_clip_due = 0;
+
+# @public — where Ctrl+C, X and V go. Each function is given `ctx` first:
+#   copy(ctx, text, n)   1 when the n bytes are copied, 0 or less when they are not. They are the field's own and
+#                        change with it: whoever needs them longer copies them
+#   paste(ctx)           1 when the text will come, as DH_EV_PASTE, now or later or never; 0 when there is none
+#   due(ctx)             in how many milliseconds the source wants to be asked again though its descriptor says
+#                        nothing, or below 0. `dh_loop_run` waits no longer than that. A source that never needs it
+#                        gives 0 for the function
+# `dh_clipboard_set(0, 0, 0, 0)` takes them away again, and those keys are the app's.
+fn dh_clipboard_set(ctx, copy, paste, due): i64 {
+    _dh_clip_ctx = ctx;
+    _dh_clip_copy = copy;
+    _dh_clip_paste = paste;
+    _dh_clip_due = due;
+    _dh_paste_for = 0;
+    _dh_paste_key = 0;
+    return DHANCHA_OK;
+}
+
+# @public — copy `n` bytes at `text`, of any widget or of none: 1, or 0 when they were not copied.
+fn dh_clipboard_copy(text, n): i64 {
+    if (_dh_clip_copy == 0) { return 0; }
+    if (fncall3(_dh_clip_copy, _dh_clip_ctx, text, n) > 0) { return 1; }
+    return 0;
+}
+
+# @public — in how many milliseconds the clipboard's source wants to be asked again, or -1.
+fn dh_clipboard_due(): i64 {
+    if (_dh_clip_due == 0) { return 0 - 1; }
+    var ms = fncall1(_dh_clip_due, _dh_clip_ctx);
+    if (ms < 0) { return 0 - 1; }
+    return ms;
+}
+
+# @public — copy what is selected in `w`: 1, or 0 when nothing is, or it was not copied.
+fn dh_text_copy(w): i64 {
+    if (dh_text_has_sel(w) == 0) { return 0; }
+    var from = dh_text_sel_from(w);
+    return dh_clipboard_copy(load64(w + DH_W_TEXT) + from, dh_text_sel_to(w) - from);
+}
+
+# @public — copy what is selected and take it out. ⛔ NOT TAKEN OUT WHEN IT WAS NOT COPIED: it would be lost.
+fn dh_text_cut(w): i64 {
+    if (dh_text_copy(w) == 0) { return 0; }
+    dh_text_delete_sel(w);
+    return 1;
+}
+
+# @public — ask for the clipboard's text, for `w`: 1 when it will come as DH_EV_PASTE, 0 when there is none.
+fn dh_paste_ask(w): i64 {
+    if (w == 0) { return 0; }
+    if (_dh_clip_paste == 0) { return 0; }
+    # Before the asking: a source may have it at once.
+    _dh_paste_for = w;
+    _dh_paste_key = dh_widget_key(w);
+    if (fncall1(_dh_clip_paste, _dh_clip_ctx) > 0) { return 1; }
+    _dh_paste_for = 0;
+    _dh_paste_key = 0;
+    return 0;
+}
+
+# Whether the text that came is for `w`, and then no longer: one asking, one text.
+# ⚠ It can come seconds after the key, from a slow program. Whoever has gone to another field by then does not want
+# it there.
+fn dh__paste_due(w): i64 {
+    var asked = _dh_paste_for;
+    var key = _dh_paste_key;
+    _dh_paste_for = 0;
+    _dh_paste_key = 0;
+    if (w == 0) { return 0; }
+    if (key != 0) { return dh_widget_key(w) == key; }
+    return w == asked;
+}
+
+# The `n` bytes at `s` as one line, to `to`, or only counted when that is 0: a line's end and a tab are a space, line
+# ends at the very end are nothing, and neither is any other control character. Returns how many bytes that is.
+fn dh_text__line(s, n, to): i64 {
+    while (n > 0) {
+        var end = load8(s + n - 1);
+        if (end != 10) { if (end != 13) { break; } }
+        n = n - 1;
+    }
+    var k = 0;
+    var i = 0;
+    while (i < n) {
+        var b = load8(s + i);
+        i = i + 1;
+        var keep = 1;
+        if (b == 13) {
+            if (i < n) { if (load8(s + i) == 10) { i = i + 1; } }
+            b = 32;
+        }
+        if (b == 10) { b = 32; }
+        if (b == 9) { b = 32; }
+        if (b < 32) { keep = 0; }
+        if (b == 127) { keep = 0; }
+        # U+0080 to U+009F are controls too.
+        if (b == 0xC2) { if (i < n) { if (load8(s + i) < 0xA0) { i = i + 1; keep = 0; } } }
+        if (keep == 1) {
+            if (to != 0) { store8(to + k, b); }
+            k = k + 1;
+        }
+    }
+    return k;
+}
+
+# @public — how many bytes of a text of `n` would go into a field, which has one line.
+fn dh_text_paste_len(s, n): i64 {
+    if (s == 0) { return 0; }
+    return dh_text__line(s, n, 0);
+}
+
+# @public — put the `n` bytes at `s` in the place of what is selected, or at the caret, as one line. How many bytes
+# that were: 0 when there is no room for all of it, and then nothing has changed. A number cut in half is another
+# number.
+fn dh_text_paste(w, s, n): i64 {
+    if (dh_text_editable(w) == 0) { return 0; }
+    var k = dh_text_paste_len(s, n);
+    if (k == 0) { return 0; }
+    var from = dh_text_sel_from(w);
+    var gone = dh_text_sel_to(w) - from;
+    if (load64(w + DH_W_TEXT_LEN) - gone + k + 1 > load64(w + DH_W_TEXT_CAP)) { return 0; }
+    dh_text__cut(w, from, from + gone);
+    dh_text__open(w, from, k);
+    return dh_text__line(s, n, load64(w + DH_W_TEXT) + from);
+}
+
 # @public — feed one key to the focused field. -> 1 if consumed, 0 if the caller should handle it.
 #
 # ⛔ WHAT IT DOES **NOT** CONSUME IS THE IMPORTANT HALF. Tab must keep cycling focus and Enter must
@@ -481,7 +617,8 @@ fn dh_text_set(w, s): i64 {
 fn dh_text_key(w, sym): i64 { return dh_text_key_mods(w, sym, 0); }
 
 # @public — the same with the modifiers held, a DhMod mask (0.13.1). Shift with a movement selects; Ctrl goes
-# and deletes by words, and Ctrl+A selects everything. Any other chord of Ctrl, Alt or Super is not text and
+# and deletes by words, and Ctrl+A selects everything. Ctrl+C, X and V are the clipboard's, where there is one and
+# there is something to copy (0.14.0). Any other chord of Ctrl, Alt or Super is not text and
 # is not consumed.
 fn dh_text_key_mods(w, sym, mods): i64 {
     if (dh_text_editable(w) == 0) { return 0; }
@@ -523,7 +660,13 @@ fn dh_text_key_mods(w, sym, mods): i64 {
     if (sym == DH_KEY_ENTER)     { return 0; }
     if (sym == DH_KEY_RETURN)    { return 0; }
     if (ctrl == 1) {
-        if ((sym | 32) == 97) { dh_text_select_all(w); return 1; }
+        # Ctrl+Alt is how some layouts type a character, and is no chord of ours.
+        if ((mods & (DH_MOD_ALT | DH_MOD_SUPER)) != 0) { return 0; }
+        var letter = sym | 32;
+        if (letter == 97) { dh_text_select_all(w); return 1; }
+        if (letter == 99) { return dh_text_copy(w); }
+        if (letter == 120) { return dh_text_cut(w); }
+        if (letter == 118) { return dh_paste_ask(w); }
         return 0;
     }
     if ((mods & (DH_MOD_ALT | DH_MOD_SUPER)) != 0) { return 0; }

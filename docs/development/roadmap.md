@@ -1,6 +1,6 @@
 # dhancha — Roadmap
 
-> **Last updated:** 2026-12-28, at **0.13.1**.
+> **Last updated:** 2026-12-28, at **0.14.0**.
 >
 > This file tracks **forward-facing work only**. A finished item leaves. What already shipped is in
 > [`CHANGELOG.md`](../../CHANGELOG.md), release by release, with the measurement each claim rests
@@ -77,9 +77,9 @@ needs; when one does, the design rule above is the whole of the requirement.
   with `fd_wait_ready` and does not. ⚠ Neither has been run on agnos.
 - **One keyboard layout.** `dh_key_sym` (`src/keys.cyr`) is the US one. Another needs its table and a way to learn
   which is set, which no setu message says. Compose keys and input methods need more than that.
-- **No clipboard.** `dh_text_insert_str` and the selection (0.13.1) are the two ends of it; what is missing is a setu
-  message and the compositor's half (aethersafha D9), and Ctrl chords that reach a client (its SK2, SK3). abacus
-  plans it for its 3.1.0.
+- **The clipboard is the app's to connect** (0.14.0). `dh_client_run` alone has none: whoever wants one opens the window
+  with cylander. ⚠ An AGNOS desktop gives Ctrl with C, X, V and A only, and those from aethersafha 0.18.6 on, so going
+  and deleting by words does not arrive there.
 - **A COMBO is for a tree that is kept.** Its open list lives in the tree, so one built in a frame arena loses it
   with the frame. An app like crab wants the list's state in its own hands, as with TREE above.
 - **An allocation scope opens after the first poll and the first frame.** Since cyrius 6.7.19 a program

@@ -14,6 +14,7 @@
 #   fd       readable when `poll` has something; it does not change
 #   poll     poll(ctx) -> a DhEvent, 0 for nothing pending, or below 0 once the desktop is gone. The event lasts until
 #            the next call. As `dh_setu_map_input` makes them: KEY has a HID usage in `a` and 1 down / 0 up in `b`.
+#            One that has a clipboard also makes DH_EV_PASTE, and says so with `dh_clipboard_set` (0.14.0).
 #   present  present(ctx, surf, font) -> 0, or below 0. -45 and -46 mean "not now": nothing was sent, ask again.
 enum DhSourceField {
     DH_SOURCE_CTX     = 0;
@@ -49,6 +50,8 @@ fn dh_loop_run(surf, font, src): i64 {
         if (_dh_running == 0) { return 0; }
 
         var wait = dh_keys_due_in(clock_now_ms());
+        var clip = dh_clipboard_due();
+        if (clip >= 0) { if (wait < 0 || clip < wait) { wait = clip; } }
         if (dh_surface_dirty(surf) == 1) {
             dh_layout_apply(dh_surface_root(surf), dh_surface_width(surf), dh_surface_height(surf));
             var r = fncall3(present, ctx, surf, font);

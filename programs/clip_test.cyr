@@ -1,0 +1,319 @@
+# programs/clip_test.cyr — RUN test for copy, cut and paste (0.14.0): the keys, what goes into a field of one line,
+# who gets a text that comes late, and the loop's wait. Exit code = failed checks.
+include "src/lib.cyr"
+
+var g_fails = 0;
+var g_n = 0;
+fn check(got, want): i64 {
+    g_n = g_n + 1;
+    if (got == want) { return 0; }
+    g_fails = g_fails + 1;
+    print("check ", 6); fmt_int(g_n); print(": got ", 6); fmt_int(got);
+    print(", want ", 7); fmt_int(want); print("\n", 1);
+    return 1;
+}
+
+# ---- a clipboard ----
+var g_clip = 0;                    # what is in it, as a cstring
+var g_clip_n = 0 - 1;              # -1 = nothing
+var g_refuse = 0;
+var g_asked = 0;
+var g_ctx = 0;
+var g_due = 0 - 1;
+fn c_copy(ctx, text, n): i64 {
+    g_ctx = ctx;
+    if (g_refuse == 1) { return 0 - 2; }
+    memcpy(g_clip, text, n);
+    store8(g_clip + n, 0);
+    g_clip_n = n;
+    return 1;
+}
+fn c_paste(ctx): i64 {
+    if (g_clip_n < 0) { return 0; }
+    g_asked = g_asked + 1;
+    return 1;
+}
+fn c_due(ctx): i64 { return g_due; }
+
+var g_root = 0;
+var g_a = 0;
+var g_b = 0;
+var g_changes = 0;
+var g_seen = 0;                    # pastes that the handler saw
+var g_take = 0;                    # and takes for itself
+fn on_field(w, ev): i64 {
+    if (dh_event_kind(ev) == DH_EV_CHANGE) { g_changes = g_changes + 1; }
+    if (dh_event_kind(ev) == DH_EV_PASTE) {
+        g_seen = dh_event_b(ev);
+        return g_take;
+    }
+    return 0;
+}
+fn setup(): i64 {
+    g_root = dh_widget_new(WINDOW);
+    g_a = dh_text_new(16);
+    g_b = dh_text_new(16);
+    dh_widget_set_handler(g_a, &on_field);
+    dh_widget_set_handler(g_b, &on_field);
+    dh_widget_add_child(g_root, g_a);
+    dh_widget_add_child(g_root, g_b);
+    dh_reset_input();
+    dh_focus_set(g_a);
+    g_clip_n = 0 - 1;
+    g_changes = 0;
+    g_asked = 0;
+    return 0;
+}
+# A key with `mods`, through the dispatch: whether it was taken.
+fn key(sym, mods): i64 {
+    var ev = dh_event_new(KEY);
+    dh_event_set_payload(ev, sym, mods);
+    dh_dispatch(g_root, ev);
+    return dh_event_consumed(ev);
+}
+# The text that was asked for comes.
+fn came(text): i64 {
+    var ev = dh_event_new(DH_EV_PASTE);
+    dh_event_set_payload(ev, text, strlen(text));
+    g_seen = 0 - 1;
+    dh_dispatch(g_root, ev);
+    return dh_event_consumed(ev);
+}
+fn is(w, text): i64 { return streq(dh_widget_text(w), text); }
+
+fn t_without(): i64 {
+    setup();
+    dh_text_set(g_a, "abc");
+    dh_text_select_all(g_a);
+    check(key(99, DH_MOD_CTRL), 0);                      # the keys are the app's
+    check(key(120, DH_MOD_CTRL), 0);
+    check(key(118, DH_MOD_CTRL), 0);
+    check(is(g_a, "abc"), 1);
+    check(dh_clipboard_copy("x", 1), 0);
+    check(dh_clipboard_due(), 0 - 1);
+    return 0;
+}
+
+fn t_keys(): i64 {
+    dh_clipboard_set(4711, &c_copy, &c_paste, &c_due);
+    setup();
+    dh_text_set(g_a, "12+34");
+    check(key(99, DH_MOD_CTRL), 0);                      # nothing is selected: not taken, and the clipboard stays
+    check(g_clip_n, 0 - 1);
+    check(key(120, DH_MOD_CTRL), 0);
+    check(key(118, DH_MOD_CTRL), 0);                     # nothing to paste
+    check(is(g_a, "12+34"), 1);
+    dh_text_select(g_a, 1, 3);
+    check(key(99, DH_MOD_CTRL), 1);
+    check(streq(g_clip, "2+"), 1);
+    check(g_clip_n, 2);
+    check(g_ctx, 4711);
+    check(is(g_a, "12+34"), 1);
+    check(dh_text_has_sel(g_a), 1);                      # a copy leaves the selection
+    check(g_changes, 0);
+    # A refused cut takes nothing out.
+    g_refuse = 1;
+    check(key(120, DH_MOD_CTRL), 0);
+    check(is(g_a, "12+34"), 1);
+    check(g_changes, 0);
+    g_refuse = 0;
+    check(key(88, DH_MOD_CTRL | DH_MOD_SHIFT), 1);       # Caps Lock and Shift make no difference
+    check(is(g_a, "134"), 1);
+    check(g_changes, 1);
+    # Pasted at the caret, where the cut was
+    check(key(118, DH_MOD_CTRL), 1);
+    check(g_asked, 1);
+    check(is(g_a, "134"), 1);                            # it comes when it comes
+    check(came(g_clip), 1);
+    check(g_seen, 2);
+    check(is(g_a, "12+34"), 1);
+    check(load64(g_a + DH_W_CARET), 3);
+    check(g_changes, 2);
+    # In the place of what is selected
+    check(key(97, DH_MOD_CTRL), 1);
+    key(118, DH_MOD_CTRL);
+    came("7");
+    check(is(g_a, "7"), 1);
+    # Ctrl+Alt is a way to type, Alt alone is no text, and a plain c is one.
+    dh_text_select_all(g_a);
+    g_clip_n = 0 - 1;
+    check(key(99, DH_MOD_CTRL | DH_MOD_ALT), 0);
+    check(g_clip_n, 0 - 1);
+    key(99, 0);
+    check(is(g_a, "c"), 1);
+    return 0;
+}
+
+fn t_one_line(): i64 {
+    setup();
+    var buf[64];
+    check(dh_text_paste(g_a, "1\r\n2\n3\t4\r5\n\r\n", 13), 9);
+    check(is(g_a, "1 2 3 4 5"), 1);
+    dh_text_clear(g_a);
+    # Controls go, C1's too; what only begins like them stays.
+    check(dh_text_paste(g_a, "\x01a\x1b\x7f\xc2\x85\xc2\xb2\x08b", 10), 4);
+    check(is(g_a, "a\xc2\xb2b"), 1);
+    check(dh_text_paste_len("\n\n", 2), 0);
+    check(dh_text_paste(g_a, "\n\n", 2), 0);             # nothing is left of it, and the text stays
+    check(is(g_a, "a\xc2\xb2b"), 1);
+    check(dh_text_paste_len("a\xc2", 2), 2);             # an end in the middle of a character is not read past
+    check(dh_text_paste_len(0, 5), 0);
+    # 15 bytes are the most; all or nothing, and what is selected counts as room.
+    dh_text_set(g_a, "0123456789");
+    check(dh_text_paste(g_a, "abcdef", 6), 0);
+    check(is(g_a, "0123456789"), 1);
+    check(dh_text_paste(g_a, "abcdef\n", 7), 0);
+    check(dh_text_paste(g_a, "abcde\n", 6), 5);          # the end of the line is not counted
+    check(is(g_a, "0123456789abcde"), 1);
+    dh_text_select(g_a, 0, 10);
+    check(dh_text_paste(g_a, "ABCDEFGHIJK", 11), 0);
+    check(dh_text_sel_to(g_a), 10);                      # refused: the selection is there still
+    check(dh_text_paste(g_a, "ABCDEFGHIJ", 10), 10);
+    check(is(g_a, "ABCDEFGHIJabcde"), 1);
+    check(load8(dh_widget_text(g_a) + 15), 0);
+    check(dh_text_paste(0, "a", 1), 0);
+    check(dh_text_paste(g_root, "a", 1), 0);
+    return 0;
+}
+
+fn t_late(): i64 {
+    setup();
+    g_clip_n = 1;
+    # Whoever has gone to another field does not get it there, and it does not wait for them to come back.
+    key(118, DH_MOD_CTRL);
+    dh_focus_set(g_b);
+    check(came("late"), 0);
+    check(g_seen, 0 - 1);
+    dh_focus_set(g_a);
+    check(came("late"), 0);
+    check(is(g_a, ""), 1);
+    check(is(g_b, ""), 1);
+    # There and back before it comes
+    key(118, DH_MOD_CTRL);
+    dh_focus_set(g_b);
+    dh_focus_set(g_a);
+    check(came("in time"), 1);
+    check(is(g_a, "in time"), 1);
+    check(came("twice"), 0);                             # one asking, one text
+    # Unasked
+    check(came("spam"), 0);
+    check(is(g_a, "in time"), 1);
+    # Another scene
+    key(118, DH_MOD_CTRL);
+    dh_reset_input();
+    dh_focus_set(g_a);
+    check(came("old"), 0);
+    # A tree that is made anew: the key says that it is the same field.
+    dh_widget_set_key(g_a, 7);
+    dh_widget_set_key(g_b, 7);
+    dh_focus_set(g_a);
+    key(118, DH_MOD_CTRL);
+    dh_focus_set(g_b);
+    check(came("same"), 1);
+    check(is(g_b, "same"), 1);
+    # A handler that takes it has it, and too long is a paste that nobody took: the app can say so.
+    g_changes = 0;
+    g_take = 1;
+    key(118, DH_MOD_CTRL);
+    check(came("mine"), 1);
+    check(g_seen, 4);
+    check(is(g_b, "same"), 1);
+    check(g_changes, 0);
+    g_take = 0;
+    key(118, DH_MOD_CTRL);
+    check(came("0123456789abcdef"), 0);
+    check(is(g_b, "same"), 1);
+    check(g_changes, 0);
+    # The app asks for a widget that is no field.
+    dh_focus_set(g_b);
+    check(dh_paste_ask(0), 0);
+    check(dh_paste_ask(g_b), 1);
+    g_clip_n = 0 - 1;
+    check(dh_paste_ask(g_b), 0);
+    check(came("none"), 0);                              # it was told that none would come
+    return 0;
+}
+
+# ---- the loop ----
+var g_polls = 0;
+var g_from = 0;
+fn l_poll(ctx): i64 {
+    g_polls = g_polls + 1;
+    if (g_polls == 1) {
+        var k = dh_event_scratch(KEY);
+        dh_event_set_payload(k, 0xE0, 1);
+        return k;
+    }
+    if (g_polls == 2) {
+        var v = dh_event_scratch(KEY);
+        dh_event_set_payload(v, 0x19, 1);
+        return v;
+    }
+    if (g_asked == 1) {
+        if (clock_now_ms() - g_from >= 60) {
+            g_asked = 0;
+            g_due = 0 - 1;
+            var p = dh_event_scratch(DH_EV_PASTE);
+            dh_event_set_payload(p, "pasted", 6);
+            return p;
+        }
+    }
+    if (is(g_a, "pasted") == 1) {
+        var c = dh_event_scratch(WINDOW_CLOSE);
+        return c;
+    }
+    return 0;
+}
+fn l_present(ctx, surf, font): i64 { return 0; }
+
+# The descriptor never says a word: only `due` wakes the loop.
+fn t_loop(): i64 {
+    setup();
+    g_clip_n = 1;
+    g_due = 5;
+    dh_keys_reset();
+    var surf = dh_surface_new(200, 100);
+    dh_surface_set_root(surf, g_root);
+    var fds[8];
+    sys_pipe(&fds);
+    var src: i64[4];
+    src[0] = 0;
+    src[1] = load32(&fds);
+    src[2] = &l_poll;
+    src[3] = &l_present;
+    g_from = clock_now_ms();
+    # V is held, and its repeat would wake the loop as well, but not for another 400 ms.
+    check(dh_loop_run(surf, 0, &src), 0);
+    var took = clock_now_ms() - g_from;
+    check(is(g_a, "pasted"), 1);
+    check(took < 300, 1);
+    check(g_polls < 40, 1);                              # and it does not spin
+    dh_keys_reset();
+    dh_mods_set(0);
+    dh_clipboard_set(0, 0, 0, 0);
+    check(dh_clipboard_due(), 0 - 1);
+    return 0;
+}
+
+# setu's second bit says that Ctrl is held; it is not part of down and up.
+fn t_setu(): i64 {
+    check(dh_event_b(dh_setu_map_input(setu_input_key(1, 6, 3))), 1);
+    check(dh_event_b(dh_setu_map_input(setu_input_key(1, 6, 2))), 0);
+    check(dh_event_b(dh_setu_map_input(setu_input_key(1, 6, 1))), 1);
+    return 0;
+}
+
+fn main(): i64 {
+    alloc_init();
+    g_clip = alloc(256);
+    t_without();
+    t_keys();
+    t_one_line();
+    t_late();
+    t_loop();
+    t_setu();
+    return g_fails;
+}
+var rc = main();
+if (rc > 255) { rc = 255; }
+syscall(SYS_EXIT, rc);

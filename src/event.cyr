@@ -60,6 +60,10 @@ enum DhEventKind {
     DH_EV_CHANGE    = 15;   # a TEXTINPUT's text, or the choice of a LIST, GRID or COMBO, changed by input
     DH_EV_FOCUS_IN  = 16;   # input moved the keyboard focus to this widget
     DH_EV_FOCUS_OUT = 17;   # ... and away from this one
+    # 0.14.0 — text that was asked for with `dh_paste_ask` is there: `a` = its bytes, `b` = how many. A source hands
+    # it to the loop, and it goes to the widget that asked, if that still has the focus. A handler that takes it has
+    # it; otherwise a TEXTINPUT puts it in at the caret. It lasts until the handlers return.
+    DH_EV_PASTE     = 18;
 }
 
 # Well-known key codes the toolkit acts on itself (values are ASCII /
@@ -168,6 +172,8 @@ var _dh_drag_src = 0;
 # exist only to reconstruct them at the frame boundary. A design where both are consulted is one
 # where they can disagree.
 var _dh_focus_key = 0;
+var _dh_paste_for = 0;             # who asked for the clipboard's text, and its key, which outlasts it where a tree is
+var _dh_paste_key = 0;             # made anew for every frame (0.14.0)
 var _dh_hover_key = 0;
 var _dh_press_key = 0;
 var _dh_drag_key = 0;
@@ -278,6 +284,8 @@ fn dh_reset_input(): i64 {
     _dh_press_key = 0;
     _dh_drag_key = 0;
     _dh_click_on = 0;
+    _dh_paste_for = 0;
+    _dh_paste_key = 0;
     dh_combo_forget();
     return DHANCHA_OK;
 }
@@ -766,6 +774,7 @@ fn dh__dispatch(root, ev): i64 {
     var target = 0;
     if (kind == KEY)   { target = dh_focus_get(); }
     if (kind == FOCUS) { target = dh_focus_get(); }
+    if (kind == DH_EV_PASTE) { if (dh__paste_due(dh_focus_get()) == 1) { target = dh_focus_get(); } }
     if (kind == POINTER_MOVE) {
         _dh_ptr_x = dh_event_a(ev);
         _dh_ptr_y = dh_event_b(ev);
@@ -810,6 +819,14 @@ fn dh__dispatch(root, ev): i64 {
     if (kind == POINTER_SCROLL) {
         if (dh_event_consumed(ev) == 0) {
             if (dh__scrolled(target, 0 - dh_event_a(ev) * DH_WHEEL_STEP) == 1) { store64(ev + DH_E_CONSUMED, 1); }
+        }
+    }
+    if (kind == DH_EV_PASTE) {
+        if (dh_event_consumed(ev) == 0) {
+            if (dh_text_paste(target, dh_event_a(ev), dh_event_b(ev)) > 0) {
+                store64(ev + DH_E_CONSUMED, 1);
+                dh_emit(target, DH_EV_CHANGE);
+            }
         }
     }
     if (kind == KEY) {

@@ -1,6 +1,6 @@
 # dhancha
 
-Version: 0.13.0
+Version: 0.13.1
 
 **dhancha** (ढाँचा — Hindi/Sanskrit: *framework / structure / scaffold*)
 is a pure-Cyrius **client-side widget toolkit / desktop app framework**
@@ -12,11 +12,12 @@ spiritual extraction of puka's windowing code.
 It owns:
 
 - a retained-mode **widget tree** (`WINDOW` / `BOX` / `LABEL` / `BUTTON` / `TEXTINPUT` / `LIST` /
-  `CANVAS` / `PROGRESS` / `GRID`, plus MENU and SHEET composed from an overlay layer),
+  `CANVAS` / `PROGRESS` / `GRID` / `COMBO`, plus MENU and SHEET composed from an overlay layer),
 - **layout** (flexbox-style `BOX_V` / `BOX_H` — grow / shrink, padding, gap, cross-axis alignment —
   and intrinsic measure),
 - an **event loop** and **input dispatch** — keyboard / pointer / scroll, focus + `Tab` traversal,
-  hover, activation, capture + bubble propagation, and a drag-drop state machine,
+  hover, activation, capture + bubble propagation, and a drag-drop state machine; keys as characters of
+  the US layout, and a loop (`dh_client_run`) for an app that keeps its tree,
 - the **draw** — the tree into a sadish `SdSurface`: backgrounds and borders via sadish, text via
   kashi (the bitmap system font: CP437, plus dashes, quotes and pictures) or rekha (a scalable face),
   one glyph per UTF-8 character either way, colours from rupa's theme tokens; with a per-frame arena
@@ -38,7 +39,7 @@ compositor composites onto the screen over the native display protocol.
   Wayland is refused, not ported.
 - **Filed issues** — [`docs/development/issues/`](docs/development/issues/) while open,
   [`issues/archived/`](docs/development/issues/archived/) once a release addresses them.
-- **The gates** — `programs/*_test.cyr`, twenty self-checking RUN suites; CI runs them all, plus
+- **The gates** — `programs/*_test.cyr`, twenty-six self-checking RUN suites; CI runs them all, plus
   lint / fmt / vet / distlib / sidecar.
 
 ## Place in the stack
@@ -105,9 +106,8 @@ cyrius 6.7.6 one takes effect only under `--local` or `CYRIUS_LOCAL=1`; a defaul
 build always builds the tag.
 
 The toolchain pin is `cyrius = "6.7.24"`, and each dep above is its repo's latest
-tag, cut for that toolchain. ⚠ `src/` still has to compile below that pin, because
-consumers build `dist/dhancha.cyr` on their own: crab and puka are on 6.7.18, so
-nothing cyrius added after that can be used here yet.
+tag, cut for that toolchain. ⚠ Consumers build `dist/dhancha.cyr` on their own pin, so
+`src/` cannot use anything newer than the oldest of those; crab and puka are on 6.7.24 too.
 
 ## Quick Start
 

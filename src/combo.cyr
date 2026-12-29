@@ -1,0 +1,249 @@
+# @public — dhancha COMBO: a box that shows one of several texts and opens a list of them (0.13.1).
+# combo.cyr — the choice, and the one list that is open at a time.
+#
+# The texts are an array of cstring pointers that the APP owns; dhancha keeps the pointer and copies nothing.
+#
+# ⛔ THE ROOT OF THE TREE HAS TO BE A `NONE` CONTAINER. The list is an overlay (overlay.cyr says why it must be the
+# root's last child), and a BOX root would lay it out as one more thing in its row. `dh_combo_open` refuses then.
+# ⛔ FOR A TREE THAT IS KEPT. An app that rebuilds its tree in a frame arena would lose the list with the frame.
+#
+# THE LIST IS ONE FOR THE PROCESS AND ITS ROWS ARE KEPT: there is no `free`, so a list made at every opening
+# would cost its rows each time. It is made outside any frame arena.
+
+var _dh_combo_at = 0;                  # the COMBO whose list is open, or 0
+var _dh_combo_layer = 0;               # the overlay, its LIST, and the rows made so far
+var _dh_combo_list = 0;
+var _dh_combo_rows = 0;                # a vec
+
+# @public — a COMBO over `count` texts, with none chosen.
+fn dh_combo_new(items, count): i64 {
+    var w = dh_widget_new(DhWidgetKind.COMBO);
+    if (w == 0) { return 0; }
+    dh_combo_set_items(w, items, count);
+    return w;
+}
+
+# @public — other texts, and none of them chosen.
+fn dh_combo_set_items(w, items, count): i64 {
+    if (w == 0) { return DHANCHA_ERR_BAD_WIDGET; }
+    if (dh_widget_kind(w) != COMBO) { return DHANCHA_ERR_BAD_WIDGET; }
+    if (_dh_combo_at == w) { dh_combo_close(); }
+    if (items == 0) { count = 0; }
+    if (count < 0) { count = 0; }
+    store64(w + DH_W_ITEMS, items);
+    store64(w + DH_W_ITEM_COUNT, count);
+    store64(w + DH_W_SEL, 0 - 1);
+    store64(w + DH_W_TEXT, 0);
+    return DHANCHA_OK;
+}
+
+# @public — which text is chosen, or -1.
+fn dh_combo_selected(w): i64 { return dh_widget_sel(w); }
+
+# @public — choose text `i`, or none with -1. Its text becomes the widget's; an app that wants another one there
+# sets it afterwards. Out of range is refused with -1, as in a list. ⚠ No event: that is for what a user does.
+fn dh_combo_select(w, i): i64 {
+    if (w == 0) { return 0 - 1; }
+    if (dh_widget_kind(w) != COMBO) { return 0 - 1; }
+    if (i >= load64(w + DH_W_ITEM_COUNT)) { return 0 - 1; }
+    if (i < 0) {
+        store64(w + DH_W_SEL, 0 - 1);
+        store64(w + DH_W_TEXT, 0);
+        return 0 - 1;
+    }
+    store64(w + DH_W_SEL, i);
+    store64(w + DH_W_TEXT, load64(load64(w + DH_W_ITEMS) + i * 8));
+    return i;
+}
+
+# @public — the COMBO whose list is open, or 0.
+fn dh_combo_is_open(w): i64 { if (w != 0) { if (_dh_combo_at == w) { return 1; } } return 0; }
+
+# The list, its layer and `n` rows at least. 1, or 0 when there is no memory.
+fn dh__combo_make(n): i64 {
+    var arena = dh_frame_arena_get();
+    dh_frame_arena_set(0);
+    if (_dh_combo_layer == 0) {
+        var layer = dh_overlay_new();
+        var lst = dh_menu_new(DH_TEXT_EM + 8);
+        _dh_combo_rows = vec_new();
+        if (layer != 0) { if (lst != 0) { if (_dh_combo_rows != 0) {
+                    dh_widget_add_child(layer, lst);
+                    dh_widget_set_handler(layer, &dh__combo_handler);
+                    dh_widget_set_scrollbar(lst, 1);
+                    _dh_combo_list = lst;
+                    _dh_combo_layer = layer;
+                } } }
+    }
+    var ok = 0;
+    if (_dh_combo_layer != 0) {
+        ok = 1;
+        while (vec_len(_dh_combo_rows) < n) {
+            var row = dh_widget_new(DhWidgetKind.LABEL);
+            if (row == 0) { ok = 0; break; }
+            dh_widget_set_elide(row, 1);
+            vec_push(_dh_combo_rows, row);
+        }
+    }
+    dh_frame_arena_set(arena);
+    return ok;
+}
+
+# @public — open `w`'s list below it, or above when there is more room. The keyboard goes to the list.
+fn dh_combo_open(w): i64 {
+    if (w == 0) { return DHANCHA_ERR_BAD_WIDGET; }
+    if (dh_widget_kind(w) != COMBO) { return DHANCHA_ERR_BAD_WIDGET; }
+    var n = load64(w + DH_W_ITEM_COUNT);
+    if (n == 0) { return DHANCHA_ERR_BAD_ARG; }
+    var root = w;
+    while (dh_widget_parent(root) != 0) { root = dh_widget_parent(root); }
+    if (dh_widget_layout(root) != NONE) { return DHANCHA_ERR_BAD_WIDGET; }
+    if (root == w) { return DHANCHA_ERR_BAD_WIDGET; }
+    dh_combo_close();
+    if (dh__combo_make(n) == 0) { return DHANCHA_ERR_OOM; }
+
+    var lst = _dh_combo_list;
+    # The face and size of the box, and the colours of the theme that is set now.
+    var font = load64(w + DH_W_DRAWN_FONT);
+    var em = dh_widget_em(w);
+    var row_h = em + 8;
+    store64(lst + DH_W_CELL_H, row_h);
+    dh_widget_set_font(lst, font);
+    if (font == 0) { dh_widget_set_font(lst, DH_FONT_SYSTEM); }
+    dh_widget_set_bg(lst, dh_theme_panel());
+    dh_widget_set_border(lst, dh_theme_line());
+    while (dh_widget_first_child(lst) != 0) { dh_widget_remove(dh_widget_first_child(lst)); }
+    var wide = dh_widget_w(w);
+    var i = 0;
+    while (i < n) {
+        var row = vec_get(_dh_combo_rows, i);
+        var text = load64(load64(w + DH_W_ITEMS) + i * 8);
+        dh_widget_set_text(row, text);
+        dh_widget_set_text_em(row, em);
+        dh_list_add(lst, row);
+        var need = dh_text_width(font, text, em) + 2 * dh_text_inset(font) + 2 * DH_MENU_PAD + DH_SCROLL_THUMB;
+        if (need > wide) { wide = need; }
+        i = i + 1;
+    }
+
+    # Below if it fits, else above if that has more room, and as high as there is room for.
+    var top = dh_widget_y(w);
+    var end = top + dh_widget_h(w);
+    var win_w = dh_widget_w(root);
+    var win_h = dh_widget_h(root);
+    var high = dh_menu_pref_h(lst);
+    var y = end;
+    if (end + high > win_h) {
+        if (top > win_h - end) {
+            if (high > top) { high = top; }
+            y = top - high;
+        } else {
+            high = win_h - end;
+        }
+    }
+    if (wide > win_w) { wide = win_w; }
+    var x = dh_widget_x(w);
+    if (x + wide > win_w) { x = win_w - wide; }
+    if (x < 0) { x = 0; }
+    # An offset counts from where the root's content begins.
+    var pad = dh_widget_padding(root);
+    dh_widget_set_offset(lst, x - dh_widget_x(root) - pad, y - dh_widget_y(root) - pad);
+    dh_widget_set_pref(lst, wide, high);
+    dh_widget_add_child(root, _dh_combo_layer);
+    # Laid out at once: the wheel, a click and the scroll below need its box before the next frame.
+    dh_layout_at(root, dh_widget_x(root), dh_widget_y(root), win_w, win_h);
+    dh_list_scroll_to(lst, 0);
+    dh_list_select(lst, 0 - 1);
+    if (dh_widget_sel(w) >= 0) { dh_list_select(lst, dh_widget_sel(w)); }
+    dh_list_scroll_to_sel(lst);
+    dh_layout_at(root, dh_widget_x(root), dh_widget_y(root), win_w, win_h);
+    _dh_combo_at = w;
+    dh_focus_set(lst);
+    return DHANCHA_OK;
+}
+
+# @public — close the open list, if there is one, and give the keyboard back to its box.
+fn dh_combo_close(): i64 {
+    if (_dh_combo_at == 0) { return DHANCHA_OK; }
+    var w = _dh_combo_at;
+    _dh_combo_at = 0;
+    dh_widget_remove(_dh_combo_layer);
+    dh_focus_set(w);
+    return DHANCHA_OK;
+}
+
+# The tree is being swapped: the list goes, and nothing in the old tree is touched but to take it out.
+fn dh_combo_forget(): i64 {
+    if (_dh_combo_at != 0) { dh_widget_remove(_dh_combo_layer); }
+    _dh_combo_at = 0;
+    return DHANCHA_OK;
+}
+
+fn dh_combo_toggle(w): i64 {
+    if (_dh_combo_at == w) { dh_combo_close(); return 1; }
+    dh_combo_open(w);
+    return 1;
+}
+
+# Takes row `i` of the open list.
+fn dh__combo_take(i): i64 {
+    var w = _dh_combo_at;
+    dh_combo_close();
+    if (i < 0) { return 0; }
+    if (i == dh_widget_sel(w)) { return 0; }
+    dh_combo_select(w, i);
+    dh_emit(w, DH_EV_CHANGE);
+    return 1;
+}
+
+# The keys of a COMBO, before anything else sees them: 1 when it was one. Esc and Tab close the open list; Enter,
+# Space, Up and Down open the one of the box that has the focus.
+# ⚠ A handler of the app's on the box never sees these, unlike the keys of other kinds.
+fn dh_combo_key(ev): i64 {
+    var sym = dh_event_a(ev);
+    if (_dh_combo_at != 0) {
+        if (sym == DH_KEY_ESC) { dh_combo_close(); return 1; }
+        if (sym == DH_KEY_TAB) { dh_combo_close(); }                 # and on to the next widget from the box
+        return 0;
+    }
+    var w = dh_focus_get();
+    if (w == 0) { return 0; }
+    if (dh_widget_kind(w) != COMBO) { return 0; }
+    if ((dh_event_b(ev) & (DH_MOD_CTRL | DH_MOD_ALT | DH_MOD_SUPER)) != 0) { return 0; }
+    if (dh_key_is_activate(sym) == 0) { if (sym != DH_KEY_UP) { if (sym != DH_KEY_DOWN) { return 0; } } }
+    if (dh_combo_open(w) == DHANCHA_OK) { return 1; }
+    return 0;
+}
+
+# What happens in the layer. A click or Enter on a row takes it; a press beside the list closes it, and goes no
+# further: what is under it was not what was meant.
+fn dh__combo_handler(layer, ev): i64 {
+    if (_dh_combo_at == 0) { return 0; }
+    var kind = dh_event_kind(ev);
+    var lst = _dh_combo_list;
+    if (kind == ACTIVATE) {
+        if (dh_widget_is_under(dh_event_target(ev), lst) == 1) {
+            # On the list itself it is Enter, unless the press was between two rows.
+            if (dh_event_target(ev) == lst) { if (_dh_press == lst) { return 1; } }
+            dh__combo_take(dh_list_selected(lst));
+        }
+        return 1;
+    }
+    if (kind == POINTER_BTN) {
+        if (dh_event_b(ev) == 1) {
+            if (dh_widget_is_under(dh_event_target(ev), lst) == 0) { dh_combo_close(); return 1; }
+        }
+        return 0;
+    }
+    if (kind == POINTER_MOVE) {
+        # The row under the pointer is the one a click would take.
+        var at = dh_list_index_at(lst, dh_pointer_x(), dh_pointer_y());
+        if (at >= 0) { dh_list_select(lst, at); }
+        return 0;
+    }
+    if (kind == POINTER_SCROLL) {
+        dh_scroll_by(lst, 0 - dh_event_a(ev) * DH_WHEEL_STEP);
+        return 1;
+    }
+    return 0;
+}

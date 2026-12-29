@@ -1,0 +1,227 @@
+# programs/routing_test.cyr — RUN test for what `dh_dispatch` does with the wheel, with the keys of a list and a
+# grid, with
+# a press on a row, and for the events it makes of a change and of the focus (0.13.1). Exit code = failed checks.
+include "src/lib.cyr"
+
+var g_fails = 0;
+var g_n = 0;
+fn check(got, want): i64 {
+    g_n = g_n + 1;
+    if (got == want) { return 0; }
+    g_fails = g_fails + 1;
+    print("check ", 6); fmt_int(g_n); print(": got ", 6); fmt_int(got);
+    print(", want ", 7); fmt_int(want); print("\n", 1);
+    return 1;
+}
+
+var g_change = 0; var g_act = 0; var g_in = 0; var g_out = 0; var g_take_wheel = 0;
+fn tally(w, ev): i64 {
+    var k = dh_event_kind(ev);
+    if (k == DH_EV_CHANGE)    { g_change = g_change + 1; }
+    if (k == ACTIVATE)        { g_act = g_act + 1; }
+    if (k == DH_EV_FOCUS_IN)  { if (dh_event_target(ev) == w) { g_in = g_in + 1; } }
+    if (k == DH_EV_FOCUS_OUT) { if (dh_event_target(ev) == w) { g_out = g_out + 1; } }
+    if (k == POINTER_SCROLL)  { return g_take_wheel; }
+    return 0;
+}
+fn send(root, kind, a, b): i64 {
+    var ev = dh_event_new(kind);
+    dh_event_set_payload(ev, a, b);
+    dh_dispatch(root, ev);
+    return dh_event_consumed(ev);
+}
+fn key(root, sym): i64 { return send(root, KEY, sym, 0); }
+
+fn t_list(): i64 {
+    var root = dh_widget_new(WINDOW);
+    var outer = dh_widget_new(BOX);
+    dh_widget_set_layout(outer, BOX_V);
+    dh_widget_set_scrolls(outer, 1);
+    dh_widget_set_pref(outer, 200, 100);
+    var lst = dh_list_new(20);
+    dh_widget_set_pref(lst, 0, 60);
+    dh_widget_set_handler(lst, &tally);
+    var i = 0;
+    while (i < 10) { dh_list_add(lst, dh_widget_new(LABEL)); i = i + 1; }
+    var tail = dh_widget_new(LABEL);
+    dh_widget_set_pref(tail, 0, 200);
+    dh_widget_add_child(outer, lst);
+    dh_widget_add_child(outer, tail);
+    dh_widget_add_child(root, outer);
+    dh_layout_apply(root, 300, 200);
+    dh_reset_input();
+
+    # A press chooses the row under it, takes the keyboard to the list and says so; the click is ACTIVATE as ever.
+    send(root, POINTER_MOVE, 10, 45);
+    send(root, POINTER_BTN, 1, 1);
+    check(dh_list_selected(lst), 2);
+    check(dh_focus_get(), lst);
+    check(g_change, 1);
+    check(g_in, 1);
+    send(root, POINTER_BTN, 1, 0);
+    check(g_act, 1);
+    send(root, POINTER_BTN, 1, 1);
+    send(root, POINTER_BTN, 1, 0);
+    check(g_change, 1);                                  # the same row again is no change
+    # The keys: the selection moves and is kept in view.
+    check(key(root, DH_KEY_DOWN), 1);
+    check(dh_list_selected(lst), 3);
+    check(dh_widget_scroll_y(lst), 20);
+    check(key(root, DH_KEY_END), 1);
+    check(dh_list_selected(lst), 9);
+    check(dh_widget_scroll_y(lst), 140);
+    key(root, DH_KEY_PGUP);
+    check(dh_list_selected(lst), 6);
+    key(root, DH_KEY_PGDN);
+    key(root, DH_KEY_PGDN);
+    check(dh_list_selected(lst), 9);
+    key(root, DH_KEY_HOME);
+    check(dh_list_selected(lst), 0);
+    check(dh_widget_scroll_y(lst), 0);
+    var c = g_change;
+    key(root, DH_KEY_UP);
+    check(g_change, c);
+    check(key(root, DH_KEY_LEFT), 0);                    # not a key of a vertical list
+    check(send(root, KEY, DH_KEY_DOWN, DH_MOD_CTRL), 0); # and a chord is the app's
+    check(dh_list_selected(lst), 0);
+    g_act = 0;
+    key(root, DH_KEY_ENTER);
+    check(g_act, 1);
+
+    # The wheel goes to the list under the pointer, and when that is at its end to what is around it.
+    dh_layout_apply(root, 300, 200);
+    check(send(root, POINTER_SCROLL, 0 - 1, 0), 1);
+    check(dh_widget_scroll_y(lst), DH_WHEEL_STEP);
+    check(dh_widget_scroll_y(outer), 0);
+    send(root, POINTER_SCROLL, 0 - 10, 0);
+    check(dh_widget_scroll_y(lst), 140);
+    dh_layout_apply(root, 300, 200);
+    send(root, POINTER_SCROLL, 0 - 1, 0);
+    check(dh_widget_scroll_y(outer), DH_WHEEL_STEP);
+    dh_layout_apply(root, 300, 200);
+    send(root, POINTER_MOVE, 10, 90);
+    send(root, POINTER_SCROLL, 0 - 100, 0);
+    check(dh_widget_scroll_y(outer), 160);               # 60 + 200 of content in 100
+    dh_layout_apply(root, 300, 200);
+    check(send(root, POINTER_SCROLL, 0 - 1, 0), 0);
+    send(root, POINTER_SCROLL, 100, 0);
+    check(dh_widget_scroll_y(outer), 0);
+    # A handler that takes it, as a plot that zooms, keeps it from scrolling.
+    dh_layout_apply(root, 300, 200);
+    dh_list_scroll_to(lst, 0);
+    send(root, POINTER_MOVE, 10, 10);
+    g_take_wheel = 1;
+    send(root, POINTER_SCROLL, 0 - 1, 0);
+    check(dh_widget_scroll_y(lst), 0);
+    g_take_wheel = 0;
+    return 0;
+}
+
+fn t_grid_and_focus(): i64 {
+    var root = dh_widget_new(WINDOW);
+    var col = dh_widget_new(BOX);
+    dh_widget_set_layout(col, BOX_V);
+    var g = dh_grid_new(50, 20, 0);
+    dh_widget_set_pref(g, 150, 60);
+    dh_widget_set_handler(g, &tally);
+    var i = 0;
+    while (i < 8) { dh_grid_add(g, dh_widget_new(LABEL)); i = i + 1; }
+    var b = dh_widget_new(BUTTON);
+    dh_widget_set_pref(b, 50, 20);
+    dh_widget_add_child(col, g);
+    dh_widget_add_child(col, b);
+    dh_widget_add_child(root, col);
+    dh_layout_apply(root, 150, 200);
+    dh_reset_input();
+    g_change = 0; g_in = 0; g_out = 0; g_act = 0;
+
+    send(root, POINTER_MOVE, 60, 30);
+    send(root, POINTER_BTN, 1, 1);
+    check(dh_grid_selected(g), 4);
+    check(g_change, 1);
+    check(g_in, 1);
+    send(root, POINTER_BTN, 1, 0);
+    key(root, DH_KEY_RIGHT);
+    check(dh_grid_selected(g), 5);
+    key(root, DH_KEY_RIGHT);
+    check(dh_grid_selected(g), 5);
+    key(root, DH_KEY_UP);
+    check(dh_grid_selected(g), 2);
+    key(root, DH_KEY_HOME);
+    check(dh_grid_selected(g), 0);
+    key(root, DH_KEY_END);
+    check(dh_grid_selected(g), 7);
+    check(g_change, 5);
+    g_act = 0;
+    key(root, DH_KEY_SPACE);
+    check(g_act, 1);
+    # Tab goes to it and from it, and both ends hear of it.
+    key(root, DH_KEY_TAB);
+    check(dh_focus_get(), b);
+    check(g_out, 1);
+    key(root, DH_KEY_TAB);
+    check(dh_focus_get(), g);
+    check(g_in, 2);
+    # What left the tree is not told.
+    dh_widget_remove(g);
+    g_out = 0;
+    key(root, DH_KEY_TAB);
+    check(g_out, 0);
+    check(dh_focus_get(), b);
+    return 0;
+}
+
+fn t_remove(): i64 {
+    var p = dh_widget_new(BOX);
+    var a = dh_widget_new(LABEL);
+    var b = dh_widget_new(LABEL);
+    var c = dh_widget_new(LABEL);
+    dh_widget_add_child(p, a); dh_widget_add_child(p, b); dh_widget_add_child(p, c);
+    check(dh_widget_remove(b), DHANCHA_OK);
+    check(dh_widget_next_sibling(a), c);
+    check(dh_widget_parent(b), 0);
+    check(dh_widget_remove(b), DHANCHA_ERR_BAD_WIDGET);
+    dh_widget_remove(c);
+    check(dh_widget_last_child(p), a);
+    dh_widget_add_child(p, b);
+    check(dh_widget_next_sibling(a), b);
+    dh_widget_remove(a); dh_widget_remove(b);
+    check(dh_widget_first_child(p), 0);
+    check(dh_widget_last_child(p), 0);
+    dh_widget_add_child(p, c);
+    check(dh_widget_first_child(p), c);
+    check(dh_widget_remove(0), DHANCHA_ERR_BAD_WIDGET);
+    return 0;
+}
+
+fn main(): i64 {
+    alloc_init();
+    t_list();
+    t_grid_and_focus();
+    t_remove();
+    # None of these events costs the heap anything: a pointer that goes in and out of a widget, and a drag.
+    var root = dh_widget_new(WINDOW);
+    var b = dh_widget_new(BUTTON);
+    dh_widget_set_pref(b, 20, 20);
+    dh_widget_set_draggable(b, 1);
+    dh_widget_add_child(root, b);
+    dh_layout_apply(root, 100, 100);
+    dh_reset_input();
+    var ev = dh_event_new(POINTER_MOVE);
+    var bt = dh_event_new(POINTER_BTN);
+    var used = alloc_used();
+    var i = 0;
+    while (i < 100) {
+        dh_event_set_payload(ev, 50, 50); dh_dispatch(root, ev);
+        dh_event_set_payload(ev, 10, 10); dh_dispatch(root, ev);
+        dh_event_set_payload(bt, 1, 1); dh_dispatch(root, bt);
+        dh_event_set_payload(ev, 40, 40); dh_dispatch(root, ev);
+        dh_event_set_payload(bt, 1, 0); dh_dispatch(root, bt);
+        i = i + 1;
+    }
+    check(alloc_used() - used, 0);
+    return g_fails;
+}
+var rc = main();
+if (rc > 255) { rc = 255; }
+syscall(SYS_EXIT, rc);

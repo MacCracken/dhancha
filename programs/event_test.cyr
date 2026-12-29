@@ -51,6 +51,9 @@ fn is_synth(ev): i64 {
     if (k == POINTER_ENTER) { return 1; }
     if (k == POINTER_LEAVE) { return 1; }
     if (k == ACTIVATE)      { return 1; }
+    if (k == DH_EV_FOCUS_IN)  { return 1; }     # 0.13.1; routing_test counts these three
+    if (k == DH_EV_FOCUS_OUT) { return 1; }
+    if (k == DH_EV_CHANGE)    { return 1; }
     return 0;
 }
 

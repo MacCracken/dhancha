@@ -1,0 +1,149 @@
+# programs/keys_test.cyr — RUN test for the key table, the held modifiers and the repeat (0.13.1).
+# Exit code = failed checks.
+include "src/lib.cyr"
+
+var g_fails = 0;
+var g_n = 0;
+fn check(got, want): i64 {
+    g_n = g_n + 1;
+    if (got == want) { return 0; }
+    g_fails = g_fails + 1;
+    print("check ", 6); fmt_int(g_n); print(": got ", 6); fmt_int(got);
+    print(", want ", 7); fmt_int(want); print("\n", 1);
+    return 1;
+}
+
+# Every key of the main block, plain and shifted, in the order of its usages. The two texts are written out here
+# from the
+# USB HID Usage Tables 1.4, section 10, for the US layout, and not taken from src/keys.cyr.
+fn t_main_block(): i64 {
+    var plain = "abcdefghijklmnopqrstuvwxyz1234567890";
+    var shift = "ABCDEFGHIJKLMNOPQRSTUVWXYZ!@#$%^&*()";
+    var i = 0;
+    while (i < 36) {
+        check(dh_key_sym(0x04 + i, 0, 0), load8(plain + i));
+        check(dh_key_sym(0x04 + i, DH_MOD_SHIFT, 0), load8(shift + i));
+        i = i + 1;
+    }
+    plain = " -=[]\\\\;'`,./";
+    shift = " _+{}||:\"~<>?";
+    i = 0;
+    while (i < 13) {
+        check(dh_key_sym(0x2C + i, 0, 0), load8(plain + i));
+        check(dh_key_sym(0x2C + i, DH_MOD_SHIFT, 0), load8(shift + i));
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn t_named(): i64 {
+    check(dh_key_sym(0x28, 0, 0), DH_KEY_ENTER);        # ⛔ and not "(", which is what 0x28 is as a character
+    check(dh_key_sym(0x29, 0, 0), DH_KEY_ESC);
+    check(dh_key_sym(0x2A, 0, 0), DH_KEY_BACKSPACE);
+    check(dh_key_sym(0x2B, 0, 0), DH_KEY_TAB);
+    check(dh_key_sym(0x3A, 0, 0), DH_KEY_F1);
+    check(dh_key_sym(0x45, 0, 0), DH_KEY_F1 + 11);
+    check(dh_key_sym(0x49, 0, 0), DH_KEY_INSERT);
+    check(dh_key_sym(0x4A, 0, 0), DH_KEY_HOME);
+    check(dh_key_sym(0x4B, 0, 0), DH_KEY_PGUP);
+    check(dh_key_sym(0x4C, 0, 0), DH_KEY_DELETE);
+    check(dh_key_sym(0x4D, 0, 0), DH_KEY_END);
+    check(dh_key_sym(0x4E, 0, 0), DH_KEY_PGDN);
+    check(dh_key_sym(0x4F, 0, 0), DH_KEY_RIGHT);
+    check(dh_key_sym(0x50, 0, 0), DH_KEY_LEFT);
+    check(dh_key_sym(0x51, 0, 0), DH_KEY_DOWN);
+    check(dh_key_sym(0x52, 0, 0), DH_KEY_UP);
+    # The keypad
+    check(dh_key_sym(0x54, 0, 0), 47);
+    check(dh_key_sym(0x57, 0, 0), 43);
+    check(dh_key_sym(0x58, 0, 0), DH_KEY_ENTER);
+    check(dh_key_sym(0x59, 0, 0), 49);
+    check(dh_key_sym(0x62, 0, 0), 48);
+    check(dh_key_sym(0x63, 0, 0), 46);
+    check(dh_key_sym(0x67, 0, 0), 61);
+    check(dh_key_sym(0x64, 0, 0), 92);
+    # None: no event, an error code, Caps Lock, Print Screen, Num Lock, a modifier, and past the page
+    check(dh_key_sym(0, 0, 0), 0);
+    check(dh_key_sym(1, 0, 0), 0);
+    check(dh_key_sym(0x39, 0, 0), 0);
+    check(dh_key_sym(0x46, 0, 0), 0);
+    check(dh_key_sym(0x53, 0, 0), 0);
+    check(dh_key_sym(0xE1, 0, 0), 0);
+    check(dh_key_sym(0x1000, 0, 0), 0);
+    check(dh_key_sym(0 - 5, 0, 0), 0);
+    # Caps Lock turns letters round and leaves digits.
+    check(dh_key_sym(0x04, 0, 1), 65);
+    check(dh_key_sym(0x04, DH_MOD_SHIFT, 1), 97);
+    check(dh_key_sym(0x1E, 0, 1), 49);
+    return 0;
+}
+
+fn t_held(): i64 {
+    dh_keys_reset();
+    check(dh_keys_feed(0xE1, 1, 1000), 0);              # left Shift
+    check(dh_mods_get(), DH_MOD_SHIFT);
+    check(dh_keys_feed(0x04, 1, 1000), 65);
+    # Both Shifts, and one let go: still shifted.
+    dh_keys_feed(0xE5, 1, 1000);
+    dh_keys_feed(0xE1, 0, 1000);
+    check(dh_mods_get(), DH_MOD_SHIFT);
+    dh_keys_feed(0xE5, 0, 1000);
+    check(dh_mods_get(), 0);
+    dh_keys_feed(0xE4, 1, 1000);
+    dh_keys_feed(0xE2, 1, 1000);
+    check(dh_mods_get(), DH_MOD_CTRL | DH_MOD_ALT);
+    dh_keys_reset();
+    check(dh_mods_get(), 0);
+    # Caps Lock by its press alone
+    dh_keys_feed(0x39, 1, 1000);
+    dh_keys_feed(0x39, 0, 1000);
+    check(dh_keys_feed(0x05, 1, 1000), 66);
+    dh_keys_feed(0x39, 1, 1000);
+    check(dh_keys_feed(0x05, 1, 1000), 98);
+    dh_keys_reset();
+    return 0;
+}
+
+fn t_repeat(): i64 {
+    dh_keys_reset();
+    check(dh_keys_due_in(5000), 0 - 1);
+    check(dh_keys_repeat(5000), 0);
+    dh_keys_feed(0x04, 1, 5000);
+    check(dh_keys_due_in(5000), DH_REPEAT_AFTER_MS);
+    check(dh_keys_repeat(5399), 0);
+    check(dh_keys_repeat(5400), 97);
+    check(dh_keys_repeat(5400), 0);
+    check(dh_keys_repeat(5400 + DH_REPEAT_EVERY_MS), 97);
+    # After a frame of two seconds there is one, not sixty.
+    check(dh_keys_repeat(7500), 97);
+    check(dh_keys_repeat(7500), 0);
+    # Another key takes over, and the first one's release does not stop it.
+    dh_keys_feed(0x05, 1, 8000);
+    dh_keys_feed(0x04, 0, 8010);
+    check(dh_keys_repeat(8400), 98);
+    dh_keys_feed(0x05, 0, 8410);
+    check(dh_keys_due_in(8410), 0 - 1);
+    # Enter and Esc do not repeat, and a modifier neither repeats nor stops what does.
+    dh_keys_feed(0x28, 1, 9000);
+    check(dh_keys_repeat(9400), 0);
+    dh_keys_feed(0x29, 1, 9500);
+    check(dh_keys_repeat(9900), 0);
+    dh_keys_feed(0x50, 1, 10000);
+    dh_keys_feed(0xE1, 1, 10100);
+    check(dh_keys_repeat(10400), DH_KEY_LEFT);
+    dh_keys_reset();
+    check(dh_keys_due_in(10400), 0 - 1);
+    return 0;
+}
+
+fn main(): i64 {
+    alloc_init();
+    t_main_block();
+    t_named();
+    t_held();
+    t_repeat();
+    return g_fails;
+}
+var rc = main();
+if (rc > 255) { rc = 255; }
+syscall(SYS_EXIT, rc);

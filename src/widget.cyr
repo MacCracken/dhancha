@@ -7,7 +7,7 @@
 # Layout (layout.cyr) walks the tree to assign bounds; event dispatch
 # (event.cyr) hit-tests it; the surface (surface.cyr) draws it.
 #
-# DhWidget struct layout (328 bytes, 41 u64 slots — see `DH_WIDGET_SIZE` below):
+# DhWidget struct layout (384 bytes, 48 u64 slots — see `DH_WIDGET_SIZE` below):
 # ⚠ THIS HEADER READ "144 bytes, 18 u64 slots" UNTIL 0.9.22 while the field list below it already
 # ran past +168. It contradicted itself and understated the record by 112 bytes, which is exactly
 # how a reader sizing a NEW field off the header picks an offset that collides with a live one.
@@ -55,6 +55,9 @@ enum DhWidgetKind {
     # ⚠ Deliberately NOT a new DhLayout mode. Wrapping is inseparable from the cell size and the
     # selection here, and a BOX that wrapped would change what every existing BOX means.
     GRID      = 8;
+    # 0.13.1 — a box that opens a list to choose one of several texts from. See combo.cyr. It earns a
+    # kind by the same rule: which texts, which one, and whether it is open is state no other kind holds.
+    COMBO     = 9;
 }
 
 # Field offsets (bytes) into a DhWidget record.
@@ -174,7 +177,19 @@ enum DhWidgetField {
     # append walked the chain: a list of n rows cost n²/2 hops to BUILD, per frame. crab rebuilds a
     # 1,024-row list every frame, and that was 524,000 hops and 2 ms of each one.
     DH_W_LAST_CHILD   = 320;
+    # 0.13.1, all appended, so no offset above moved.
+    DH_W_MARK         = 328;   # TEXTINPUT: the other end of the selection, a byte offset like the caret; -1 = none
+    DH_W_HINT         = 336;   # TEXTINPUT / COMBO: a cstring drawn in `mute` while there is no text, or 0
+    DH_W_EM           = 344;   # the pixel em of this widget's text, or 0 for `dh_text_em_for`'s rule
+    # The face of this widget AND everything below it: 0 inherits, DH_FONT_SYSTEM is the bitmap font.
+    DH_W_FONT         = 352;
+    DH_W_DRAWN_FONT   = 360;   # TEXTINPUT / COMBO: the face it was last drawn with, for a click to be placed by
+    DH_W_ITEMS        = 368;   # COMBO: an array of cstring pointers the app owns, or 0
+    DH_W_ITEM_COUNT   = 376;
 }
+# `DH_W_FONT`'s way to say "the system font", because 0 is taken by "inherit" and IS the system font to a draw.
+var DH_FONT_SYSTEM = -1;
+
 # ⚠ 256 -> 264 at 0.9.22. A consumer with a FIXED-size arena sized against the old footprint will
 # now spill to the global allocator, and `dh_falloc` degrades to a leak rather than to a null — so
 # it passes every functional test and shows up only in an `alloc_used()` convergence check. crab is
@@ -184,7 +199,8 @@ enum DhWidgetField {
 # ⛔ This constant and the layout above must move together; the header comment has been stale before,
 # so re-derive it from the last field rather than trusting either. ⭐ `progress_test` pins the value
 # as a literal precisely so a change here has to be confirmed by a human — it has fired three times.
-var DH_WIDGET_SIZE = 328;
+# 384 at 0.13.1: seven fields, 56 B a widget.
+var DH_WIDGET_SIZE = 384;
 
 # ============================================================================================
 # ⭐⭐ MOTION — the app's half of "the compositor grants, apps override per widget"
@@ -236,6 +252,16 @@ enum DhWidgetFlag {
     # cannot be hit AS A ROW: a menu separator, a section heading inside a list.
     # ⚠ Additive — no widget that exists today sets this bit, so every shipped LIST is unchanged.
     DH_FLAG_INERT       = 8;
+    # 0.13.1 — how a widget's own text sits in its box. Without them it starts at the left and is cut by the
+    # clip, as every text was.
+    DH_FLAG_ELIDE       = 16;   # a text that does not fit ends in an ellipsis
+    DH_FLAG_TEXT_CENTER = 32;
+    DH_FLAG_TEXT_END    = 64;
+    # 0.13.1 — a LIST, GRID or scrolling BOX whose content is taller than it shows where it is, by a thumb at
+    # its right edge. Paint only.
+    DH_FLAG_SCROLLBAR   = 128;
+    # 0.13.1 — a BOX that the wheel scrolls (`dh_scroll_by`). A LIST and a GRID need no flag for it.
+    DH_FLAG_SCROLLS     = 256;
 }
 
 # Border sentinels. ⛔ TWO, NOT ONE — see the ⛔ at `DH_W_BORDER`.
@@ -413,6 +439,13 @@ fn dh_widget_new(kind): i64 {
     store64(wgt + DH_W_CELL_H, 0);
     store64(wgt + DH_W_SCROLL_X, 0);      # ⛔ seeded: arena memory is RECYCLED, not zero
     store64(wgt + DH_W_LAST_CHILD, 0);    # ⛔ seeded: a recycled tail would append into a dead widget
+    store64(wgt + DH_W_MARK, 0 - 1);      # -1 = nothing selected; 0 is a real offset
+    store64(wgt + DH_W_HINT, 0);
+    store64(wgt + DH_W_EM, 0);
+    store64(wgt + DH_W_FONT, 0);
+    store64(wgt + DH_W_DRAWN_FONT, 0);
+    store64(wgt + DH_W_ITEMS, 0);
+    store64(wgt + DH_W_ITEM_COUNT, 0);
     return wgt;
 }
 
@@ -427,6 +460,31 @@ fn dh_widget_add_child(parent, child): i64 {
     else { store64(tail + DH_W_NEXT_SIBLING, child); }
     store64(parent + DH_W_LAST_CHILD, child);
     return DHANCHA_OK;
+}
+
+# @public — take `child` out of its parent's children (0.13.1). It keeps its own children and can be added
+# again. DHANCHA_ERR_BAD_WIDGET when it has no parent.
+# ⚠ The input state may still point at it: a tree swapped for another wants `dh_reset_input`.
+fn dh_widget_remove(child): i64 {
+    if (child == 0) { return DHANCHA_ERR_BAD_WIDGET; }
+    var parent = load64(child + DH_W_PARENT);
+    if (parent == 0) { return DHANCHA_ERR_BAD_WIDGET; }
+    var before = 0;
+    var c = load64(parent + DH_W_FIRST_CHILD);
+    while (c != 0) {
+        if (c == child) {
+            var after = load64(c + DH_W_NEXT_SIBLING);
+            if (before == 0) { store64(parent + DH_W_FIRST_CHILD, after); }
+            else { store64(before + DH_W_NEXT_SIBLING, after); }
+            if (after == 0) { store64(parent + DH_W_LAST_CHILD, before); }
+            store64(child + DH_W_PARENT, 0);
+            store64(child + DH_W_NEXT_SIBLING, 0);
+            return DHANCHA_OK;
+        }
+        before = c;
+        c = load64(c + DH_W_NEXT_SIBLING);
+    }
+    return DHANCHA_ERR_BAD_WIDGET;
 }
 
 # ---- accessors ----------------------------------------------------
@@ -501,6 +559,34 @@ fn dh_widget_set_pref(wgt, w, h): i64 {
     return DHANCHA_OK;
 }
 
+# @public — the text drawn in `mute` while a TEXTINPUT or COMBO has none (0.13.1). Borrowed; 0 = none.
+fn dh_widget_set_hint(wgt, text): i64 {
+    if (wgt == 0) { return DHANCHA_ERR_BAD_WIDGET; }
+    store64(wgt + DH_W_HINT, text);
+    return DHANCHA_OK;
+}
+fn dh_widget_hint(wgt): i64 { if (wgt == 0) { return 0; } return load64(wgt + DH_W_HINT); }
+
+# @public — the pixel em of this widget's text (0.13.1), or 0 for the default: DH_TEXT_EM, or the box's height
+# in a lower box. ⚠ The system font is a 16 px cell and is drawn at whole multiples of it, the largest that fits
+# the em: 16 up to 31, 32 up to 47, 48 from there.
+fn dh_widget_set_text_em(wgt, em): i64 {
+    if (wgt == 0) { return DHANCHA_ERR_BAD_WIDGET; }
+    if (em < 0) { return DHANCHA_ERR_BAD_ARG; }
+    store64(wgt + DH_W_EM, em);
+    return DHANCHA_OK;
+}
+fn dh_widget_text_em(wgt): i64 { if (wgt == 0) { return 0; } return load64(wgt + DH_W_EM); }
+
+# @public — the face of this widget and everything below it (0.13.1): a RekhaFont, DH_FONT_SYSTEM, or 0 to
+# inherit, which is what every widget did.
+fn dh_widget_set_font(wgt, font): i64 {
+    if (wgt == 0) { return DHANCHA_ERR_BAD_WIDGET; }
+    store64(wgt + DH_W_FONT, font);
+    return DHANCHA_OK;
+}
+fn dh_widget_font(wgt): i64 { if (wgt == 0) { return 0; } return load64(wgt + DH_W_FONT); }
+
 # ---- event handler + userdata -------------------------------------
 
 fn dh_widget_handler(wgt): i64  { return load64(wgt + DH_W_HANDLER); }
@@ -523,7 +609,7 @@ fn dh_widget_set_userdata(wgt, ud): i64 {
     return DHANCHA_OK;
 }
 
-# Can this widget take keyboard focus? BUTTON / TEXTINPUT do; structural
+# Can this widget take keyboard focus? BUTTON / TEXTINPUT / LIST / GRID / COMBO do; structural
 # nodes (WINDOW / BOX / LABEL) do not. Click-to-focus consults this.
 fn dh_widget_focusable(wgt): i64 {
     if (wgt == 0) { return 0; }
@@ -534,6 +620,9 @@ fn dh_widget_focusable(wgt): i64 {
     # it — a scrollable list the keyboard cannot enter is a mouse-only control, which is the
     # accessibility failure that matches painted-but-inert on the input side.
     if (k == LIST)      { return 1; }
+    # So does a GRID, for the same reason (0.13.1: `dh_dispatch` gives it the arrow keys), and a COMBO.
+    if (k == GRID)      { return 1; }
+    if (k == COMBO)     { return 1; }
     return 0;
 }
 
@@ -602,6 +691,20 @@ fn dh_widget_inert(wgt): i64 {
 
 fn dh_widget_set_inert(wgt, on): i64 { return dh_widget_set_flag(wgt, DH_FLAG_INERT, on); }
 fn dh_widget_set_scrim(wgt, on): i64 { return dh_widget_set_flag(wgt, DH_FLAG_SCRIM, on); }
+
+fn dh_widget_set_elide(wgt, on): i64     { return dh_widget_set_flag(wgt, DH_FLAG_ELIDE, on); }
+fn dh_widget_set_scrollbar(wgt, on): i64 { return dh_widget_set_flag(wgt, DH_FLAG_SCROLLBAR, on); }
+fn dh_widget_set_scrolls(wgt, on): i64   { return dh_widget_set_flag(wgt, DH_FLAG_SCROLLS, on); }
+
+# @public — where a widget's own text sits: ALIGN_START (the default), ALIGN_CENTER or ALIGN_END (0.13.1).
+fn dh_widget_set_text_align(wgt, align): i64 {
+    if (wgt == 0) { return DHANCHA_ERR_BAD_WIDGET; }
+    dh_widget_set_flag(wgt, DH_FLAG_TEXT_CENTER, 0);
+    dh_widget_set_flag(wgt, DH_FLAG_TEXT_END, 0);
+    if (align == ALIGN_CENTER) { return dh_widget_set_flag(wgt, DH_FLAG_TEXT_CENTER, 1); }
+    if (align == ALIGN_END) { return dh_widget_set_flag(wgt, DH_FLAG_TEXT_END, 1); }
+    return DHANCHA_OK;
+}
 
 fn dh_widget_set_draggable(wgt, on): i64   { return dh_widget_set_flag(wgt, DH_FLAG_DRAGGABLE, on); }
 fn dh_widget_set_drop_target(wgt, on): i64 { return dh_widget_set_flag(wgt, DH_FLAG_DROP_TARGET, on); }

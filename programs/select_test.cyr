@@ -1,0 +1,248 @@
+# programs/select_test.cyr — RUN test for the selection of a TEXTINPUT, by keys and by the pointer, for the hint
+# and for
+# the scrolling of a long text (0.13.1). Exit code = failed checks.
+include "src/lib.cyr"
+
+var g_fails = 0;
+var g_n = 0;
+fn check(got, want): i64 {
+    g_n = g_n + 1;
+    if (got == want) { return 0; }
+    g_fails = g_fails + 1;
+    print("check ", 6); fmt_int(g_n); print(": got ", 6); fmt_int(got);
+    print(", want ", 7); fmt_int(want); print("\n", 1);
+    return 1;
+}
+fn check_str(w, want): i64 {
+    if (streq(dh_widget_text(w), want) == 1) { return check(1, 1); }
+    print(dh_widget_text(w), strlen(dh_widget_text(w)));
+    print(" for ", 5);
+    print(want, strlen(want));
+    print("\n", 1);
+    return check(0, 1);
+}
+fn sel(w, from, to): i64 { check(dh_text_sel_from(w), from); return check(dh_text_sel_to(w), to); }
+
+fn t_keys(): i64 {
+    var t = dh_text_new(64);
+    dh_text_set(t, "one two_2 three");
+    check(dh_text_has_sel(t), 0);
+    sel(t, 15, 15);
+    # Shift with an arrow selects from where the caret was; without it the selection ends at its near side.
+    dh_text_key_mods(t, DH_KEY_LEFT, DH_MOD_SHIFT);
+    dh_text_key_mods(t, DH_KEY_LEFT, DH_MOD_SHIFT);
+    sel(t, 13, 15);
+    dh_text_key(t, DH_KEY_LEFT);
+    sel(t, 13, 13);
+    dh_text_key_mods(t, DH_KEY_HOME, DH_MOD_SHIFT);
+    sel(t, 0, 13);
+    check(dh_text_caret(t), 0);
+    dh_text_key(t, DH_KEY_RIGHT);
+    check(dh_text_caret(t), 13);
+    check(dh_text_has_sel(t), 0);
+    # Words: "_" and digits are in them, blanks are not.
+    dh_text_key_mods(t, DH_KEY_LEFT, DH_MOD_CTRL);
+    check(dh_text_caret(t), 10);
+    dh_text_key_mods(t, DH_KEY_LEFT, DH_MOD_CTRL);
+    check(dh_text_caret(t), 4);
+    dh_text_key_mods(t, DH_KEY_RIGHT, DH_MOD_CTRL | DH_MOD_SHIFT);
+    sel(t, 4, 9);
+    # Typing takes the place of the selection, and so does a paste.
+    check(dh_text_key(t, 88), 1);
+    check_str(t, "one X three");
+    dh_text_select(t, 0, 3);
+    check(dh_text_insert_str(t, "1 + 1 ="), 7);
+    check_str(t, "1 + 1 = X three");
+    check(dh_text_caret(t), 7);
+    dh_text_key_mods(t, 97, DH_MOD_CTRL);
+    sel(t, 0, 15);
+    dh_text_key(t, DH_KEY_BACKSPACE);
+    check_str(t, "");
+    check(dh_text_key(t, DH_KEY_BACKSPACE), 1);         # nothing left, and still the field's key
+    # By words
+    dh_text_set(t, "12 + sin(x)");
+    dh_text_key_mods(t, DH_KEY_BACKSPACE, DH_MOD_CTRL);
+    check_str(t, "12 + sin(");
+    dh_text_home(t);
+    dh_text_key_mods(t, DH_KEY_DELETE, DH_MOD_CTRL);
+    check_str(t, " + sin(");
+    # A chord that is not the field's is not typed.
+    check(dh_text_key_mods(t, 115, DH_MOD_CTRL), 0);
+    check(dh_text_key_mods(t, 115, DH_MOD_ALT), 0);
+    check(dh_text_key_mods(t, 115, DH_MOD_SUPER), 0);
+    check(dh_text_key_mods(t, 83, DH_MOD_SHIFT), 1);
+    check_str(t, "S + sin(");
+    return 0;
+}
+
+fn t_edges(): i64 {
+    # Characters of two and three bytes are never cut.
+    var t = dh_text_new(32);
+    dh_text_set(t, "a\xC2\xB0\xE2\x82\xACb");
+    dh_text_select(t, 2, 5);                            # inside the degree and inside the euro
+    sel(t, 1, 3);
+    dh_text_delete_sel(t);
+    check_str(t, "a\xE2\x82\xACb");
+    # A full field: a character that does not fit leaves the selection and the text alone, one that fits because of
+    # the selection goes in.
+    var f = dh_text_new(5);
+    dh_text_set(f, "abcd");
+    check(dh_text_key(f, 101), 0);
+    dh_text_select(f, 1, 2);
+    check(dh_text_insert(f, 0x20AC), 0);
+    check_str(f, "abcd");
+    sel(f, 1, 2);
+    check(dh_text_insert(f, 101), 1);
+    check_str(f, "aecd");
+    dh_text_select(f, 0, 4);
+    check(dh_text_insert_str(f, "12345"), 0);
+    check_str(f, "aecd");
+    # Not a field
+    var l = dh_widget_new(LABEL);
+    check(dh_text_select_all(l), DHANCHA_ERR_BAD_WIDGET);
+    check(dh_text_insert_str(l, "x"), 0);
+    check(dh_text_mark(l), 0 - 1);
+    # A field attached to a shorter text loses a mark past its end.
+    var buf = "xy\0\0\0\0\0\0";
+    var own = alloc(8);
+    memcpy(own, buf, 8);
+    dh_text_select(t, 0, 5);
+    dh_text_select(t, 5, 0);
+    dh_text_attach(t, own, 8, 2);
+    check(dh_text_mark(t), 0 - 1);
+    return 0;
+}
+
+fn pixel(sds, x, y): i64 { return load32(sd_surface_pixels(sds) + y * sd_surface_stride(sds) + x * 4) & 0xFFFFFF; }
+fn count(sds, x0, y0, x1, y1, color): i64 {
+    var n = 0;
+    var y = y0;
+    while (y < y1) {
+        var x = x0;
+        while (x < x1) { if (pixel(sds, x, y) == (color & 0xFFFFFF)) { n = n + 1; } x = x + 1; }
+        y = y + 1;
+    }
+    return n;
+}
+
+var g_changes = 0;
+fn on_change(w, ev): i64 { if (dh_event_kind(ev) == DH_EV_CHANGE) { g_changes = g_changes + 1; } return 0; }
+
+fn send(root, kind, a, b): i64 {
+    var ev = dh_event_new(kind);
+    dh_event_set_payload(ev, a, b);
+    return dh_dispatch(root, ev);
+}
+
+fn t_pointer_and_pixels(): i64 {
+    var surf = dh_surface_new(200, 60);
+    var root = dh_widget_new(WINDOW);
+    var t = dh_text_new(64);
+    dh_widget_set_pref(t, 100, 20);
+    dh_widget_set_offset(t, 10, 10);
+    dh_widget_set_handler(t, &on_change);
+    dh_widget_add_child(root, t);
+    dh_surface_set_root(surf, root);
+    dh_layout_apply(root, 200, 60);
+    dh_reset_input();
+
+    # The hint stands there while there is no text, in the quiet ink.
+    dh_widget_set_hint(t, "type");
+    var sds = dh_surface_render(surf, 0);
+    check(count(sds, 10, 10, 110, 30, dh_theme_mute()) > 20, 1);
+    check(count(sds, 10, 10, 110, 30, dh_theme_ink()), 0);
+    dh_text_set(t, "abc def");
+    sds = dh_surface_render(surf, 0);
+    check(count(sds, 10, 10, 110, 30, dh_theme_mute()), 0);
+
+    # A press between two characters puts the caret there: cells of 9 px from x + 3.
+    send(root, POINTER_MOVE, 10 + 3 + 9 * 2 + 2, 20);
+    send(root, POINTER_BTN, 1, 1);
+    check(dh_focus_get(), t);
+    check(dh_text_caret(t), 2);
+    check(dh_text_has_sel(t), 0);
+    # Moved while held, it selects; past the edge of the field, all the way.
+    send(root, POINTER_MOVE, 10 + 3 + 9 * 5, 20);
+    sel(t, 2, 5);
+    send(root, POINTER_MOVE, 199, 5);
+    sel(t, 2, 7);
+    send(root, POINTER_BTN, 1, 0);
+    send(root, POINTER_MOVE, 12, 20);
+    sel(t, 2, 7);
+    # The selected part has the accent under it and is still to be read.
+    sds = dh_surface_render(surf, 0);
+    check(count(sds, 10 + 3 + 18, 12, 10 + 3 + 63, 28, dh_theme_accent()) > 300, 1);
+    check(count(sds, 10 + 3 + 18, 12, 10 + 3 + 63, 28, dh_theme_on_accent()) > 40, 1);
+    check(count(sds, 11, 12, 10 + 3 + 17, 28, dh_theme_accent()), 0);
+    # A second press soon after takes the word, a third everything. The time is the app's to tell.
+    dh_input_time(1000);
+    send(root, POINTER_MOVE, 10 + 3 + 9 * 5, 20);
+    send(root, POINTER_BTN, 1, 1);
+    send(root, POINTER_BTN, 1, 0);
+    dh_input_time(1200);
+    send(root, POINTER_BTN, 1, 1);
+    sel(t, 4, 7);
+    send(root, POINTER_BTN, 1, 0);
+    dh_input_time(1300);
+    send(root, POINTER_BTN, 1, 1);
+    sel(t, 0, 7);
+    send(root, POINTER_BTN, 1, 0);
+    dh_input_time(2000);
+    send(root, POINTER_BTN, 1, 1);
+    check(dh_text_has_sel(t), 0);
+    send(root, POINTER_BTN, 1, 0);
+    # With Shift, a press extends.
+    dh_mods_set(DH_MOD_SHIFT);
+    dh_input_time(3000);
+    dh_text_select(t, 1, 1);
+    send(root, POINTER_BTN, 1, 1);
+    sel(t, 1, 5);
+    send(root, POINTER_BTN, 1, 0);
+    dh_mods_set(0);
+
+    # A change by a key is told, a movement is none, and neither is a change by the app.
+    g_changes = 0;
+    send(root, KEY, DH_KEY_END, 0);
+    dh_text_set(t, "abc");
+    check(g_changes, 0);
+    send(root, KEY, 100, 0);
+    send(root, KEY, DH_KEY_BACKSPACE, 0);
+    check(g_changes, 2);
+
+    # A text longer than the field: the caret stays in it, and nothing is drawn beside it.
+    dh_text_set(t, "0123456789012345678901234567890");
+    sds = dh_surface_render(surf, 0);
+    var edge = 10 + 100;
+    check(count(sds, edge, 0, 200, 60, dh_theme_ink()), 0);
+    check(count(sds, 0, 0, 10, 60, dh_theme_ink()), 0);
+    check(dh_widget_scroll_x(t), 31 * 9 - (100 - 7));
+    check(pixel(sds, 10 + 3 + 100 - 7, 20), dh_theme_ink() & 0xFFFFFF);          # the caret, at the right end
+    # A press is placed by what is seen, not by where the text began.
+    dh_input_time(9000);
+    send(root, POINTER_MOVE, 10 + 3 + 100 - 7 - 9, 20);
+    send(root, POINTER_BTN, 1, 1);
+    check(dh_text_caret(t), 30);
+    send(root, POINTER_BTN, 1, 0);
+    send(root, KEY, DH_KEY_HOME, 0);
+    dh_surface_render(surf, 0);
+    check(dh_widget_scroll_x(t), 0);
+    # Left alone, it shows its beginning.
+    send(root, KEY, DH_KEY_END, 0);
+    dh_surface_render(surf, 0);
+    check(dh_widget_scroll_x(t) > 0, 1);
+    dh_focus_set(0);
+    dh_surface_render(surf, 0);
+    check(dh_widget_scroll_x(t), 0);
+    return 0;
+}
+
+fn main(): i64 {
+    alloc_init();
+    t_keys();
+    t_edges();
+    t_pointer_and_pixels();
+    return g_fails;
+}
+var rc = main();
+if (rc > 255) { rc = 255; }
+syscall(SYS_EXIT, rc);

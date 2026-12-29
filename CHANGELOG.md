@@ -5,6 +5,58 @@ All notable changes to dhancha are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.13.1] - 2026-12-28 — an app that keeps its tree: keys as characters, a field to edit in, a loop
+
+What a program needs that builds its widgets once and changes them in handlers. abacus is the first, and
+until now there was none: crab and puka drive their own loops and call neither `dh_dispatch` nor `dh_run`.
+Both pass their suites on this release as they did on 0.13.0, and crab's rendered frames are byte-identical.
+
+### Changed — read these if you call `dh_dispatch`
+
+- **A handler hears three more events**: `DH_EV_FOCUS_IN` and `DH_EV_FOCUS_OUT` when input moves the focus,
+  and `DH_EV_CHANGE` when it changes a text or a choice. A handler that counts events without looking at
+  their kind counts these too.
+- **An event the toolkit makes itself lasts until its handlers return.** Each was 56 B of the heap, never
+  freed; it is on the stack now. A handler that keeps one takes a `dh_event_copy`.
+- **A press and a key that no handler takes do more**: a press on a row or cell chooses it, the arrows, Page Up
+  and Down, Home and End move the choice of a focused LIST or GRID, and Enter or Space there is `ACTIVATE`. A
+  GRID can have the focus. The wheel scrolls what is under the pointer, and what is around that once it is at
+  its end.
+- **A TEXTINPUT is cut at its own box.** A longer text ran on over what stood beside it. It scrolls instead, so
+  that the caret is in view.
+- **A widget is 384 B**, from 328. A frame arena of a fixed size needs that much more room.
+
+### Added
+
+- **Keys as characters** (`src/keys.cyr`): `dh_key_sym` from a HID usage to a character or a DhKey, for the US
+  layout; `dh_keys_feed` and `dh_keys_repeat` for the modifiers held and the repeat, which the desktop does not
+  send. New names: `DH_KEY_ESC`, `_INSERT`, `_PGUP`, `_PGDN`, `_F1`, and `DH_MOD_*`. ⚠ `dh_setu_map_input` still
+  hands out usages, because crab and puka read those.
+- **A selection in a TEXTINPUT**, by Shift and the arrows, by the pointer, by a double and a triple click, and by
+  Ctrl+A; Ctrl goes and deletes by words. `dh_text_select`, `dh_text_delete_sel`, `dh_text_insert_str` and
+  `dh_text_key_mods` for the app. A hint while the field is empty: `dh_widget_set_hint`. ⚠ aethersafha keeps every
+  Ctrl chord, so on AGNOS those do not arrive yet.
+- **COMBO** (`src/combo.cyr`), a box that opens a list to choose from: `dh_combo_new(items, count)`. The root has to
+  be a `NONE` container. An opening costs the heap nothing once its rows are made.
+- **A loop** (`src/loop.cyr`): `dh_client_run(c, surf, font)` waits, dispatches, lays out and presents until
+  `dh_quit`, a closed window or a lost compositor. It waits with `fd_wait_ready`, so an idle app sleeps, on an AGNOS
+  from 1.57.18 too. `dh_loop_run` takes any source of events and not only setu, for an app that also runs elsewhere.
+- **Text of any size**: `dh_widget_set_text_em`; the system font is enlarged by whole steps. A face for a widget and
+  what is below it: `dh_widget_set_font`. `dh_widget_set_text_align`, and an ellipsis with `dh_widget_set_elide`.
+  `dh_text_width`, `dh_text_width_n` and `dh_text_fit` measure as the draw draws.
+- `dh_scroll_by`, a BOX that scrolls (`dh_widget_set_scrolls`), a thumb (`dh_widget_set_scrollbar`),
+  `dh_widget_remove`, `dh_surface_invalidate`.
+
+### Not proven
+
+- Nothing here has run on AGNOS. It builds for it, and the suites that need no socket pair do. The waiting there is
+  the kernel's and was not tried.
+- On aarch64 six of the suites were run, under qemu.
+
+Six suites are new: `keys_test`, `select_test`, `combo_test`, `label_test`, `routing_test`, and `loop_test`, which runs
+the loop over a real setu socket. `event_test` skips the three new kinds in its counts, and `progress_test`'s pin on the
+size of a widget was moved by hand.
+
 ## [0.13.0] - 2026-12-24 — the system font is built once, not once per label
 
 A label under the system font rebuilt kashi's whole font before it drew. It is now built once, and with the

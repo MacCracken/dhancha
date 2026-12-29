@@ -292,3 +292,18 @@ fn dh_grid_index_at(g, px, py): i64 {
     }
     return 0 - 1;
 }
+
+# @public — what a key does to a grid (0.13.1): the arrows, Home and End. The selection moves and stays in view;
+# at an edge it stays. 1 = the key was one of these.
+fn dh_grid_key(g, sym): i64 {
+    if (g == 0) { return 0; }
+    if (sym == DH_KEY_LEFT)    { dh_grid_move_sel(g, 0 - 1, 0); }
+    elif (sym == DH_KEY_RIGHT) { dh_grid_move_sel(g, 1, 0); }
+    elif (sym == DH_KEY_UP)    { dh_grid_move_sel(g, 0, 0 - 1); }
+    elif (sym == DH_KEY_DOWN)  { dh_grid_move_sel(g, 0, 1); }
+    elif (sym == DH_KEY_HOME)  { dh_grid_step(g, 0, 1); }
+    elif (sym == DH_KEY_END)   { dh_grid_step(g, dh_grid_count(g) - 1, 0 - 1); }
+    else { return 0; }
+    dh_grid_scroll_to_sel(g);
+    return 1;
+}

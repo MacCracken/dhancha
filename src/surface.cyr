@@ -117,6 +117,16 @@ fn dh_surface_resize(surf, w, h): i64 {
     return DHANCHA_OK;
 }
 
+# @public — has the surface changed since it was last shown, as far as this library knows (0.13.1)? `dh_loop_run`
+# shows one that has. ⚠ Setting a widget's text or bounds does not say so: input does, and for anything
+# else the app calls `dh_surface_invalidate`.
+fn dh_surface_dirty(surf): i64 { if (surf == 0) { return 0; } return load64(surf + DH_S_DIRTY); }
+fn dh_surface_invalidate(surf): i64 {
+    if (surf == 0) { return DHANCHA_ERR_NO_SURFACE; }
+    store64(surf + DH_S_DIRTY, 1);
+    return DHANCHA_OK;
+}
+
 # Attach the widget-tree root that this surface renders.
 fn dh_surface_set_root(surf, root): i64 {
     if (surf == 0) { return DHANCHA_ERR_NO_SURFACE; }
@@ -237,6 +247,69 @@ var DH_TEXT_EM = 16;
 fn dh_text_em_for(h): i64 {
     if (h < DH_TEXT_EM) { return h; }
     return DH_TEXT_EM;
+}
+
+# @public — the em `w`'s text is drawn at: its own (`dh_widget_set_text_em`), or the rule above (0.13.1).
+fn dh_widget_em(w): i64 {
+    var em = dh_widget_text_em(w);
+    if (em > 0) { return em; }
+    return dh_text_em_for(dh_widget_h(w));
+}
+
+# ============================================================================================
+# HOW WIDE A TEXT IS (0.13.1)
+# ============================================================================================
+# The one measure for a label's box, an ellipsis, a centred text, the caret and a click, summed over the same
+# characters by the same advances as the draw. crab had to write its own.
+
+# How many times the 16 px cell of the system font is enlarged for an em: whole, and never past it.
+fn dh_text_cell_scale(em): i64 {
+    if (em < 32) { return 1; }
+    return em / 16;
+}
+
+# @public — from the left edge of a widget to its text, in px, which the draw has always kept.
+fn dh_text_inset(font): i64 {
+    if (font == 0) { return 3; }
+    return 2;
+}
+
+# @public — the width of the first `n` bytes of `text`, or of all of it.
+fn dh_text_width_n(font, text, n, em): i64 {
+    if (text == 0) { return 0; }
+    var cell = 9 * dh_text_cell_scale(em);
+    var w = 0;
+    var i = 0;
+    var cpv[8];
+    while (i < n) {
+        if (load8(text + i) == 0) { return w; }
+        i = i + dh_text_decode(text, i, &cpv);
+        var cp = load64(&cpv);
+        if (cp >= 0) {
+            if (font == 0) { w = w + cell; } else { w = w + dh_text_advance(font, cp, em); }
+        }
+    }
+    return w;
+}
+fn dh_text_width(font, text, em): i64 { return dh_text_width_n(font, text, 0x7FFFFFFF, em); }
+
+# @public — how many bytes of `text` fit into `room` px with an ellipsis behind them, or its whole length when it
+# fits without one.
+fn dh_text_fit(font, text, em, room): i64 {
+    if (text == 0) { return 0; }
+    var left = room - dh_text_width(font, "\xE2\x80\xA6", em);
+    var fits = 0;                                # up to here there is room for the ellipsis too
+    var w = 0;
+    var i = 0;
+    while (load8(text + i) != 0) {
+        var cpv[8];
+        var k = dh_text_decode(text, i, &cpv);
+        w = w + dh_text_width_n(font, text + i, k, em);
+        if (w > room) { return fits; }
+        i = i + k;
+        if (w <= left) { fits = i; }
+    }
+    return i;
 }
 
 # ============================================================================================
@@ -397,6 +470,16 @@ fn dh_text_degraded_runs(): i64 { return _dh_text_degraded_runs; }
 # canvas is blitted and dropped inside the scope, and the font itself was opened by the caller
 # outside it (`rekha_font_open` under a per-frame hook would die at the next reset — rekha 0.3.10).
 fn dh_draw_text_ink(sds, font, text, x, y, h, clx, cly, clw, clh, ink): i64 {
+    return dh__draw_text(sds, font, text, x, y, h, 1, clx, cly, clw, clh, ink);
+}
+
+# @public — the same at em `em`, which also enlarges the system font (0.13.1; `dh_text_cell_scale`). `y` is the top
+# of the em. ⚠ `dh_draw_text_ink` never enlarges: its `h` is a box for some callers and not a size.
+fn dh_draw_text_em(sds, font, text, x, y, em, clx, cly, clw, clh, ink): i64 {
+    return dh__draw_text(sds, font, text, x, y, em, dh_text_cell_scale(em), clx, cly, clw, clh, ink);
+}
+
+fn dh__draw_text(sds, font, text, x, y, h, big, clx, cly, clw, clh, ink): i64 {
     if (text == 0) { return 0; }
     if (font == 0) {
         # Bitmap path: blit the kashi VGA 8x16 SYSTEM font (full CP437, crisp +
@@ -417,7 +500,7 @@ fn dh_draw_text_ink(sds, font, text, x, y, h, clx, cly, clw, clh, ink): i64 {
         var by0 = cly; if (by0 < 0) { by0 = 0; }
         var bx1 = clx + clw; if (bx1 > sw) { bx1 = sw; }
         var by1 = cly + clh; if (by1 > sh2) { by1 = sh2; }
-        var ky = y + (h - 16) / 2;             # vertically centre the 16px glyph in the box
+        var ky = y + (h - 16 * big) / 2;       # vertically centre the 16px glyph in the box
         var kx = x + 3;
         var ki = 0;
         var kcv[8];
@@ -441,6 +524,20 @@ fn dh_draw_text_ink(sds, font, text, x, y, h, clx, cly, clw, clh, ink): i64 {
             # rows: a C0 control reaches here as its own number, draws nothing, and still advances.
             var kp = kashi_glyph_ptr(KASHI_FONT_VGA_8X16, kc);
             if (kp == 0) { kr = 16; }
+            if (big > 1) {
+                # Enlarged: every pixel of the cell is a square, cut by the clip like any other rect.
+                while (kr < 16) {
+                    var bits = load8(kp + kr);
+                    var bc = 0;
+                    while (bc < 8) {
+                        if ((bits & (1 << (7 - bc))) != 0) {
+                            dh_fill_rect_clip(sds, kx + bc * big, ky + kr * big, big, big, ink, clx, cly, clw, clh);
+                        }
+                        bc = bc + 1;
+                    }
+                    kr = kr + 1;
+                }
+            }
             while (kr < 16) {
                 var kb = load8(kp + kr);               # 16 row bytes, top first, bit 7 leftmost
                 var kcol = 0;
@@ -464,7 +561,7 @@ fn dh_draw_text_ink(sds, font, text, x, y, h, clx, cly, clw, clh, ink): i64 {
                 }
                 kr = kr + 1;
             }
-            if (kcp >= 0) { kx = kx + 9; }      # 8px glyph + 1px gap (monospace)
+            if (kcp >= 0) { kx = kx + 9 * big; }   # 8px glyph + 1px gap (monospace)
         }
         return 0;
     }
@@ -611,6 +708,10 @@ fn dh_draw_widget_ink(sds, wgt, font, clx, cly, clw, clh, ink, forced): i64 {
         var ownfg = dh_widget_fg(wgt);
         if (ownfg != (0 - 1)) { ink = ownfg; }
     }
+    # Its own face goes to everything below it, as the ink does (0.13.1).
+    var ownfont = dh_widget_font(wgt);
+    if (ownfont == DH_FONT_SYSTEM) { font = 0; }
+    elif (ownfont != 0) { font = ownfont; }
     var x = dh_widget_x(wgt);
     var y = dh_widget_y(wgt);
     var w = dh_widget_w(wgt);
@@ -640,6 +741,7 @@ fn dh_draw_widget_ink(sds, wgt, font, clx, cly, clw, clh, ink, forced): i64 {
     if (bcol == DH_BORDER_INHERIT) {
         bcol = DH_BORDER_NONE;
         if (dh_widget_kind(wgt) == BUTTON) { bcol = dh_theme_line(); }
+        if (dh_widget_kind(wgt) == COMBO) { bcol = dh_theme_line(); }
     }
     if (bcol != DH_BORDER_NONE) {
         dh_rect_clip(sds, x, y, w, h, bcol, clx, cly, clw, clh);
@@ -654,47 +756,10 @@ fn dh_draw_widget_ink(sds, wgt, font, clx, cly, clw, clh, ink, forced): i64 {
     if (dh_widget_kind(wgt) == PROGRESS) {
         dh_draw_progress(sds, wgt, x, y, w, h, clx, cly, clw, clh);
     }
-    var text = dh_widget_text(wgt);
-    var tem = dh_text_em_for(h);
-    var ty = y + (h - tem) / 2;
-    if (text != 0) {
-        dh_draw_text_ink(sds, font, text, x, ty, tem, clx, cly, clw, clh, ink);
-    }
-    # ⭐ THE CARET (0.9.7). Drawn only on the FOCUSED field: a caret in every text box at once says
-    # every box is taking input, which is exactly the thing the operator uses it to find out.
-    # ⭐ THE CARET FOLLOWS THE FACE: each arm uses its own draw's geometry, and nothing else.
-    #   `font == 0` — the kashi cell: origin `x + 3`, 9 px per CHARACTER (`dh_text_char_index`, so a
-    #                 multi-byte character is one cell), 16 rows centred in the box.
-    #   `font != 0` — the scalable run: origin `x + 2`, then `dh_text_advance` at the label's em, summed
-    #                 over the CHARACTERS in the first `cbytes` bytes of the text, decoded exactly as
-    #                 the draw decodes them. Its rows are the em box, kept off the box's own border
-    #                 rows when the em fills it. `dh_text_advance` allocates nothing (rekha 0.3.10
-    #                 asserts it), so the caret needs no hook.
     if (dh_widget_kind(wgt) == TEXTINPUT) {
-        if (dh_focus_get() == wgt) {
-            var cbytes = dh_text_caret(wgt);
-            if (font == 0) {
-                var cchars = dh_text_char_index(wgt, cbytes);
-                var cx2 = x + 3 + (cchars * 9);
-                var cy2 = y + (h - 16) / 2;
-                dh_fill_rect_clip(sds, cx2, cy2, 1, 16, dh_theme_ink(), clx, cly, clw, clh);
-            } else {
-                var cx3 = x + 2;
-                if (text == 0) { cbytes = 0; }
-                var cb = 0;
-                var ccv[8];
-                while (cb < cbytes) {
-                    cb = cb + dh_text_decode(text, cb, &ccv);
-                    var ccp = load64(&ccv);
-                    if (ccp >= 0) { cx3 = cx3 + dh_text_advance(font, ccp, tem); }
-                }
-                var cy3 = ty;
-                if (cy3 < y + 1) { cy3 = y + 1; }
-                var cend = ty + tem;
-                if (cend > y + h - 1) { cend = y + h - 1; }
-                dh_fill_rect_clip(sds, cx3, cy3, 1, cend - cy3, dh_theme_ink(), clx, cly, clw, clh);
-            }
-        }
+        dh_draw_field(sds, wgt, font, clx, cly, clw, clh, ink);
+    } else {
+        dh_draw_own_text(sds, wgt, font, clx, cly, clw, clh, ink);
     }
 
     # ⭐ THE CHILD CLIP IS THIS NODE'S BOX INTERSECTED WITH THE INHERITED ONE. Intersecting (rather
@@ -755,7 +820,154 @@ fn dh_draw_widget_ink(sds, wgt, font, clx, cly, clw, clh, ink, forced): i64 {
         dh_draw_widget_ink(sds, child, font, kx0, ky0, kx1 - kx0, ky1 - ky0, cink, cforced);
         child = dh_widget_next_sibling(child);
     }
+    if ((dh_widget_flags(wgt) & DH_FLAG_SCROLLBAR) != 0) {
+        dh_draw_scrollbar(sds, wgt, kx0, ky0, kx1 - kx0, ky1 - ky0);
+    }
     return 0;
+}
+
+# The text of any widget but a TEXTINPUT, in its box: at the left unless the widget says otherwise, and with an
+# ellipsis if it asks for one.
+fn dh_draw_own_text(sds, wgt, font, clx, cly, clw, clh, ink): i64 {
+    var text = dh_widget_text(wgt);
+    var x = dh_widget_x(wgt);
+    var w = dh_widget_w(wgt);
+    var em = dh_widget_em(wgt);
+    var y = dh_widget_y(wgt) + (dh_widget_h(wgt) - em) / 2;
+    if (dh_widget_kind(wgt) == COMBO) {
+        store64(wgt + DH_W_DRAWN_FONT, font);
+        # The mark that says it opens: a triangle, 9 px wide and 5 high.
+        var ax = x + w - 16;
+        var ay = dh_widget_y(wgt) + (dh_widget_h(wgt) - 5) / 2;
+        var r = 0;
+        while (r < 5) {
+            dh_fill_rect_clip(sds, ax + r, ay + r, 9 - 2 * r, 1, dh_theme_mute(), clx, cly, clw, clh);
+            r = r + 1;
+        }
+        if (text == 0) { text = dh_widget_hint(wgt); ink = dh_theme_mute(); }
+        w = w - 20;
+    }
+    if (text == 0) { return 0; }
+    var flags = dh_widget_flags(wgt);
+    if ((flags & (DH_FLAG_ELIDE | DH_FLAG_TEXT_CENTER | DH_FLAG_TEXT_END)) == 0) {
+        if (dh_widget_kind(wgt) != COMBO) {
+            return dh_draw_text_em(sds, font, text, x, y, em, clx, cly, clw, clh, ink);
+        }
+    }
+    var inset = dh_text_inset(font);
+    var room = w - 2 * inset;
+    var cut[1024];
+    var fits = 0;
+    while (load8(text + fits) != 0) { fits = fits + 1; }
+    if ((flags & DH_FLAG_ELIDE) != 0 || dh_widget_kind(wgt) == COMBO) {
+        var n = dh_text_fit(font, text, em, room);
+        if (n < fits) {
+            if (n > 1000) { n = dh_text__prev(text, 1000); }
+            memcpy(&cut, text, n);
+            memcpy(&cut + n, "\xE2\x80\xA6", 4);
+            text = &cut;
+        }
+    }
+    var spare = room - dh_text_width(font, text, em);
+    if (spare > 0) {
+        if ((flags & DH_FLAG_TEXT_CENTER) != 0) { x = x + spare / 2; }
+        if ((flags & DH_FLAG_TEXT_END) != 0) { x = x + spare; }
+    }
+    return dh_draw_text_em(sds, font, text, x, y, em, clx, cly, clw, clh, ink);
+}
+
+# A TEXTINPUT: its text, scrolled so that the caret is in the box, the selection, the hint, and the caret.
+#
+# ⭐ THE CARET (0.9.7). Drawn only on the FOCUSED field: a caret in every text box at once says every box is taking
+# input, which is exactly the thing the operator uses it to find out.
+# ⚠ THE SCROLL IS KEPT ON THE WIDGET BY THE DRAW (0.13.1), because only the draw knows the face, and a click has
+# to be placed by the same number (`dh_text_index_at`).
+# ⚠ CUT AT THE FIELD'S OWN BOX. Through 0.13.0 a text longer than its field ran on over what stood beside it.
+fn dh_draw_field(sds, wgt, font, clx, cly, clw, clh, ink): i64 {
+    var x = dh_widget_x(wgt);
+    var y = dh_widget_y(wgt);
+    var w = dh_widget_w(wgt);
+    var h = dh_widget_h(wgt);
+    var text = dh_widget_text(wgt);
+    var em = dh_widget_em(wgt);
+    var ty = y + (h - em) / 2;
+    var inset = dh_text_inset(font);
+    var focused = 0;
+    if (dh_focus_get() == wgt) { focused = 1; }
+    store64(wgt + DH_W_DRAWN_FONT, font);
+
+    # The inside of the box, and what is seen of it
+    var x0 = x + 1; var y0 = y;
+    var x1 = x + w - 1; var y1 = y + h;
+    if (x0 < clx) { x0 = clx; }
+    if (y0 < cly) { y0 = cly; }
+    if (x1 > clx + clw) { x1 = clx + clw; }
+    if (y1 > cly + clh) { y1 = cly + clh; }
+    if (x1 <= x0) { return 0; }
+    if (y1 <= y0) { return 0; }
+
+    var caret = dh_text_caret(wgt);
+    var caret_px = dh_text_width_n(font, text, caret, em);
+    var room = w - 2 * inset - 1;                # the caret is a pixel too
+    var off = dh_widget_scroll_x(wgt);
+    var most = dh_text_width(font, text, em) - room;
+    if (off > most) { off = most; }              # nothing is scrolled out for no reason after a deletion
+    if (caret_px - off > room) { off = caret_px - room; }
+    if (caret_px < off) { off = caret_px; }
+    if (off < 0) { off = 0; }
+    if (focused == 0) { off = 0; }               # a field that is left shows how its text begins
+    store64(wgt + DH_W_SCROLL_X, off);
+
+    var empty = 1;
+    if (text != 0) { if (load8(text) != 0) { empty = 0; } }
+    if (empty == 1) {
+        dh_draw_text_em(sds, font, dh_widget_hint(wgt), x, ty, em, x0, y0, x1 - x0, y1 - y0, dh_theme_mute());
+    } else {
+        dh_draw_text_em(sds, font, text, x - off, ty, em, x0, y0, x1 - x0, y1 - y0, ink);
+    }
+    # The selection, and its text once more in the ink that is read on it.
+    if (dh_text_has_sel(wgt) == 1) {
+        var sx0 = x + inset - off + dh_text_width_n(font, text, dh_text_sel_from(wgt), em);
+        var sx1 = x + inset - off + dh_text_width_n(font, text, dh_text_sel_to(wgt), em);
+        if (sx0 < x0) { sx0 = x0; }
+        if (sx1 > x1) { sx1 = x1; }
+        if (sx1 > sx0) {
+            var ground = dh_theme_line();
+            var over = ink;
+            if (focused == 1) { ground = dh_theme_accent(); over = dh_theme_on_accent(); }
+            dh_fill_rect_clip(sds, sx0, ty, sx1 - sx0, em, ground, x0, y0, x1 - x0, y1 - y0);
+            dh_draw_text_em(sds, font, text, x - off, ty, em, sx0, y0, sx1 - sx0, y1 - y0, over);
+        }
+    }
+    if (focused == 0) { return 0; }
+    # As high as the text, and off the box's own border rows when the em fills the box.
+    var cy = ty;
+    var cend = ty + em;
+    if (font == 0) { cy = y + (h - 16 * dh_text_cell_scale(em)) / 2; cend = cy + 16 * dh_text_cell_scale(em); }
+    else {
+        if (cy < y + 1) { cy = y + 1; }
+        if (cend > y + h - 1) { cend = y + h - 1; }
+    }
+    var cx = x + inset - off + caret_px;
+    return dh_fill_rect_clip(sds, cx, cy, 1, cend - cy, dh_theme_ink(), x, y0, x1 - x + 1, y1 - y0);
+}
+
+# The width of a scroll thumb (0.13.1).
+var DH_SCROLL_THUMB = 4;
+
+# The thumb of a container that asks for one, at the right edge of what is seen of it: as much of its height as
+# the view is of the content. Nothing when all of it is in view.
+fn dh_draw_scrollbar(sds, wgt, clx, cly, clw, clh): i64 {
+    var h = dh_widget_h(wgt);
+    var content = dh_scroll_content_h(wgt) + 2 * dh_widget_padding(wgt);
+    if (content <= h) { return 0; }
+    var high = h * h / content;
+    if (high < 16) { high = 16; }
+    if (high > h) { high = h; }
+    var y = dh_widget_scroll_y(wgt) * (h - high) / (content - h);
+    if (y > h - high) { y = h - high; }
+    return dh_fill_rect_clip(sds, dh_widget_x(wgt) + dh_widget_w(wgt) - DH_SCROLL_THUMB, dh_widget_y(wgt) + y,
+      DH_SCROLL_THUMB, high, dh_theme_mute(), clx, cly, clw, clh);
 }
 
 # ⭐⭐ THE SELECTION HIGHLIGHT (0.9.8) — drawn by the TOOLKIT, not by each app.

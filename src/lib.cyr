@@ -69,6 +69,9 @@ include "src/table.cyr"       # ⚠ AFTER theme.cyr — dh_table_header reads dh
 include "src/menu.cyr"        # MENU policy over LIST — needs table + theme, no draw deps
 include "src/overlay.cyr"     # overlay layer + sheet panel + placement — needs theme, no draw deps
 include "src/surface.cyr"
+include "src/keys.cyr"        # HID usages → characters, the keys that are held (0.13.1)
+include "src/combo.cyr"       # COMBO and its one open list — AFTER surface, whose text measure it uses
+include "src/loop.cyr"        # the loop over a connected source — BEFORE dh_client, which names its fields
 
 # ⛔ THE CLIENT LAYER WAS IN `[lib] modules` (the dist fold) AND NOT HERE, so nothing built from this
 # include chain could call `dh_client_*` — dhancha could not test its own connection surface, and the

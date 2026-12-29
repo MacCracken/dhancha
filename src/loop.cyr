@@ -1,0 +1,127 @@
+# @public — dhancha LOOP: a tree that is kept, connected to a desktop.
+# loop.cyr — wait for input, dispatch it, lay out, present (0.13.1).
+#
+# `dh_run` drains a queue in memory; this is the loop its comment promised. It is for an app that keeps its tree and
+# changes it in handlers. One that builds its tree anew for every frame drives `dh_client_poll_event` itself, as
+# crab does.
+#
+# ⛔ IT DOES NOT KNOW WHAT DESKTOP IT IS ON. It takes a SOURCE: a context, a descriptor to wait on, and two functions.
+# `dh_client_source` makes one of a setu connection. An app that also runs somewhere else brings another, and
+# dhancha stays without a line of any protocol but setu's.
+
+# A source, 32 bytes:
+#   ctx      what the two functions are given
+#   fd       readable when `poll` has something; it does not change
+#   poll     poll(ctx) -> a DhEvent, 0 for nothing pending, or below 0 once the desktop is gone. The event lasts until
+#            the next call. As `dh_setu_map_input` makes them: KEY has a HID usage in `a` and 1 down / 0 up in `b`.
+#   present  present(ctx, surf, font) -> 0, or below 0. -45 and -46 mean "not now": nothing was sent, ask again.
+enum DhSourceField {
+    DH_SOURCE_CTX     = 0;
+    DH_SOURCE_FD      = 8;
+    DH_SOURCE_POLL    = 16;
+    DH_SOURCE_PRESENT = 24;
+    DH_SOURCE_SIZE    = 32;
+}
+
+# How long to wait before a present that was refused is tried again.
+var DH_PRESENT_AGAIN_MS = 16;
+
+# @public — run `surf` from `src` until a handler calls `dh_quit` or the window is closed (0), or the desktop is gone
+# or refuses the surface (below 0, the source's code).
+fn dh_loop_run(surf, font, src): i64 {
+    if (surf == 0) { return 0 - 1; }
+    if (src == 0) { return 0 - 1; }
+    var ctx = load64(src + DH_SOURCE_CTX);
+    var poll = load64(src + DH_SOURCE_POLL);
+    var present = load64(src + DH_SOURCE_PRESENT);
+    _dh_running = 1;
+    dh_surface_invalidate(surf);
+    while (_dh_running == 1) {
+        # Everything that is there, then one frame for all of it.
+        var more = 1;
+        while (more == 1) {
+            var ev = fncall1(poll, ctx);
+            if (ev < 0) { _dh_running = 0; return ev; }
+            if (ev == 0) { more = 0; } else { dh_loop_feed(surf, ev, clock_now_ms()); }
+            if (_dh_running == 0) { return 0; }
+        }
+        dh_loop_repeat(surf, clock_now_ms());
+        if (_dh_running == 0) { return 0; }
+
+        var wait = dh_keys_due_in(clock_now_ms());
+        if (dh_surface_dirty(surf) == 1) {
+            dh_layout_apply(dh_surface_root(surf), dh_surface_width(surf), dh_surface_height(surf));
+            var r = fncall3(present, ctx, surf, font);
+            if (r == 0) { store64(surf + DH_S_DIRTY, 0); }
+            elif (r == 0 - 45 || r == 0 - 46) {
+                if (wait < 0 || wait > DH_PRESENT_AGAIN_MS) { wait = DH_PRESENT_AGAIN_MS; }
+            }
+            else { _dh_running = 0; return r; }
+        }
+        var ready = fd_wait_ready(load64(src + DH_SOURCE_FD), 0, wait);
+        # A signal ends a wait early, and that is all right. Any other refusal is the next poll's to report; it is
+        # not to spin until then, as on an AGNOS before 1.57.18, whose channels cannot be waited on.
+        if (ready < 0) { if (ready != 0 - 4) { sleep_ms(8); } }
+    }
+    return 0;
+}
+
+# @public — one event of a source, as the loop takes it, at `now` in milliseconds: for an app or a test that has
+# a loop of
+# its own.
+fn dh_loop_feed(surf, ev, now): i64 {
+    if (surf == 0) { return DHANCHA_ERR_NO_SURFACE; }
+    if (ev == 0) { return DHANCHA_ERR_OTHER; }
+    var root = dh_surface_root(surf);
+    var kind = dh_event_kind(ev);
+    dh_input_time(now);
+    if (kind == KEY) {
+        var sym = dh_keys_feed(dh_event_a(ev), dh_event_b(ev), now);
+        if (sym != 0) { dh_loop__key(surf, sym); }
+        return DHANCHA_OK;
+    }
+    if (kind == WINDOW_CONFIGURE) {
+        # An open list was placed for the old size.
+        dh_combo_close();
+        dh_surface_resize(surf, dh_event_a(ev), dh_event_b(ev));
+        dh_surface_invalidate(surf);
+        return dh_propagate(root, ev);
+    }
+    if (kind == WINDOW_CLOSE) {
+        dh_propagate(root, ev);
+        return dh_quit();
+    }
+    if (kind == FOCUS) { if (dh_event_a(ev) == 0) { dh_keys_reset(); } }
+    if (root == 0) { return DHANCHA_OK; }
+
+    # A pointer that only moves changes the picture when it came to another widget, or holds something.
+    var hover = dh_hover_get();
+    dh_dispatch(root, ev);
+    var shown = 1;
+    if (kind == POINTER_MOVE) {
+        shown = 0;
+        if (dh_hover_get() != hover) { shown = 1; }
+        if (dh_event_consumed(ev) == 1) { shown = 1; }
+        if (_dh_press != 0) { shown = 1; }
+    }
+    if (shown == 1) { dh_surface_invalidate(surf); }
+    return DHANCHA_OK;
+}
+
+# @public — what the key that is held does at `now`, if it is time for it.
+fn dh_loop_repeat(surf, now): i64 {
+    dh_input_time(now);
+    var sym = dh_keys_repeat(now);
+    if (sym != 0) { dh_loop__key(surf, sym); }
+    return DHANCHA_OK;
+}
+
+fn dh_loop__key(surf, sym): i64 {
+    if (dh_surface_root(surf) == 0) { return DHANCHA_OK; }
+    var store: i64[7];
+    var ev = dh_event_init(&store, KEY);
+    store64(ev + DH_E_A, sym);
+    store64(ev + DH_E_B, dh_mods_get());
+    dh_dispatch(dh_surface_root(surf), ev);
+    return dh_surface_invalidate(surf);
+}

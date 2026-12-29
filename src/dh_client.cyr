@@ -55,3 +55,24 @@ fn dh_client_next_event(c): i64 { return dh_setu_read_event(setu_client_fd(c)); 
 fn dh_client_poll_event(c): i64 { return dh_setu_poll_event(c); }
 
 fn dh_client_close(c): i64 { return setu_client_close(c); }
+
+# @public — `c` as the source of a `dh_loop_run`, written to the DH_SOURCE_SIZE bytes at `src` (0.13.1).
+# ⛔ BEFORE THE FIRST PRESENT, because it asks for key releases, and that goes with the surface's creation. Without
+# them no modifier would ever be let go, and no key would stop repeating.
+fn dh_client_source(c, src): i64 {
+    if (c == 0) { return DHANCHA_ERR_OTHER; }
+    setu_client_request_keys(c);
+    store64(src + DH_SOURCE_CTX, c);
+    store64(src + DH_SOURCE_FD, dh_client_fd(c));
+    store64(src + DH_SOURCE_POLL, &dh_client_poll_event);
+    store64(src + DH_SOURCE_PRESENT, &dh_client_present);
+    return DHANCHA_OK;
+}
+
+# @public — run `surf` over the connection `c` until `dh_quit`, a closed window or a lost compositor.
+# -> as `dh_loop_run`.
+fn dh_client_run(c, surf, font): i64 {
+    var src[32];
+    if (dh_client_source(c, &src) != DHANCHA_OK) { return 0 - 6; }
+    return dh_loop_run(surf, font, &src);
+}

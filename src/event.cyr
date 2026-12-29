@@ -14,10 +14,9 @@
 # pointer position (updated on POINTER_MOVE) and hit-tests button/drag
 # events against it, not against the button event's payload.
 #
-# The compositor-fd source (decode the native protocol's input wire bytes
-# into DhEvents and pump the transport) is a later bite (see CHANGELOG); the
-# DhQueue is the seam it will feed. Until then a caller (or a test) posts
-# DhEvents into the queue directly, keeping the whole dispatch path usable.
+# The compositor-fd source is loop.cyr (0.13.1): it waits on the connection and
+# feeds what comes to dh_dispatch. The DhQueue stays for an app or a test that
+# posts its events itself.
 
 # The kinds of input event the toolkit routes.
 enum DhEventKind {
@@ -56,6 +55,11 @@ enum DhEventKind {
     # for the same reason `POINTER_BTN` carries none: the pointer is wherever the last `POINTER_MOVE`
     # left it, and `dh_dispatch` already tracks that in `_dh_ptr_x`/`_dh_ptr_y`.
     POINTER_SCROLL = 14;
+    # 0.13.1 — synthesized, all three. Prefixed, where the names above are bare, because these are words an
+    # app is likely to have a use for itself.
+    DH_EV_CHANGE    = 15;   # a TEXTINPUT's text, or the choice of a LIST, GRID or COMBO, changed by input
+    DH_EV_FOCUS_IN  = 16;   # input moved the keyboard focus to this widget
+    DH_EV_FOCUS_OUT = 17;   # ... and away from this one
 }
 
 # Well-known key codes the toolkit acts on itself (values are ASCII /
@@ -78,8 +82,27 @@ enum DhKey {
     DH_KEY_LEFT   = 0x110003;
     DH_KEY_HOME   = 0x110004;
     DH_KEY_END    = 0x110005;
+    DH_KEY_INSERT = 0x110006;
     DH_KEY_DELETE = 0x110007;
+    DH_KEY_PGUP   = 0x110008;
+    DH_KEY_PGDN   = 0x110009;
+    DH_KEY_F1     = 0x11000A;               # F2 to F12 follow it
+    DH_KEY_ESC    = 27;                     # its control code, as in puka's sym space
 }
+
+# The modifier bits of a KEY event's `b` (0.13.1), puka's `InputMod`.
+enum DhMod {
+    DH_MOD_SHIFT = 1;
+    DH_MOD_ALT   = 2;
+    DH_MOD_CTRL  = 4;
+    DH_MOD_SUPER = 8;
+}
+
+# The pixels one detent of the wheel scrolls (0.13.1).
+var DH_WHEEL_STEP = 48;
+# Two presses on one widget within this many milliseconds are a double click. ⚠ Only `dh_loop_run` knows the
+# time; an app that calls `dh_dispatch` itself has single clicks until it calls `dh_input_time`.
+var DH_DOUBLE_CLICK_MS = 400;
 
 # Event propagation phase (DH_E_PHASE): a dispatched event runs a CAPTURE
 # pass (root -> target, capture handlers) then a BUBBLE pass (target ->
@@ -148,6 +171,13 @@ var _dh_focus_key = 0;
 var _dh_hover_key = 0;
 var _dh_press_key = 0;
 var _dh_drag_key = 0;
+
+# The clock and the modifiers of the input being dispatched, and the presses in a row on one widget (0.13.1).
+var _dh_now = 0;
+var _dh_mods = 0;
+var _dh_clicks = 0;
+var _dh_click_at = 0;
+var _dh_click_on = 0;
 
 # The event a poll hands out: one DhEvent, 56 B (ONE EVENT FOR THE WIRE, below).
 # ⚠ `_dh_running` STAYS RIGHT BEHIND IT. A store too short is written past, over the global that follows,
@@ -218,6 +248,16 @@ fn dh_focus_set(wgt): i64 {
 }
 fn dh_focus_get(): i64    { return _dh_focus; }
 
+# @public — the modifiers held now, as `dh_loop_run` tracks them: what a wheel or a click handler asks, because
+# those events carry none (0.13.1).
+fn dh_mods_get(): i64 { return _dh_mods; }
+fn dh_mods_set(mods): i64 { _dh_mods = mods; return DHANCHA_OK; }
+
+# @public — tells the dispatcher the time in milliseconds, for double clicks (0.13.1).
+fn dh_input_time(now): i64 { _dh_now = now; return DHANCHA_OK; }
+# @public — 1 for a single press, 2 for the second of a double click, 3 for a third.
+fn dh_click_count(): i64 { return _dh_clicks; }
+
 # Widget currently under the pointer (0 = none).
 fn dh_hover_get(): i64 { return _dh_hover; }
 
@@ -237,6 +277,8 @@ fn dh_reset_input(): i64 {
     _dh_hover_key = 0;
     _dh_press_key = 0;
     _dh_drag_key = 0;
+    _dh_click_on = 0;
+    dh_combo_forget();
     return DHANCHA_OK;
 }
 
@@ -448,9 +490,13 @@ fn dh_propagate(target, ev): i64 {
 # it. Used for POINTER_ENTER / POINTER_LEAVE / ACTIVATE, which the toolkit
 # DERIVES from raw motion/button/key events rather than receiving off the
 # wire. No-op on a null target.
+# ⛔ THE EVENT IS THE DISPATCHER'S AND LASTS UNTIL ITS HANDLERS RETURN (0.13.1). Each one was 56 B of a heap with
+# no `free`: 112 for a pointer going from one button to the next. A handler that keeps one takes a
+# `dh_event_copy`, as it has to for an event off the wire.
 fn dh_emit(target, kind): i64 {
     if (target == 0) { return DHANCHA_OK; }
-    var ev = dh_event_new(kind);
+    var store: i64[7];
+    var ev = dh_event_init(&store, kind);
     store64(ev + DH_E_TARGET, target);
     dh_propagate(target, ev);
     return DHANCHA_OK;
@@ -541,7 +587,8 @@ fn dh_abs(x): i64 {
 # in (a, b). Propagates like any other event.
 fn dh_emit_drag(target, kind, source): i64 {
     if (target == 0) { return DHANCHA_OK; }
-    var ev = dh_event_new(kind);
+    var store: i64[7];                     # as in dh_emit: gone when the handlers return
+    var ev = dh_event_init(&store, kind);
     store64(ev + DH_E_TARGET, target);
     store64(ev + DH_E_SOURCE, source);
     store64(ev + DH_E_A, _dh_ptr_x);
@@ -648,26 +695,66 @@ fn dh_pointer_release(target): i64 {
 #   KEY   -> the focused widget; Tab / Shift-Tab (a==DH_KEY_TAB, b!=0 =>
 #            backward) instead moves focus and is toolkit-consumed;
 #            Enter/Return/Space on a focused BUTTON also synthesizes ACTIVATE.
+#            A key no handler took edits a TEXTINPUT, moves the selection of a
+#            LIST or GRID (Enter / Space there is ACTIVATE), or opens a COMBO.
 #   FOCUS -> the focused widget.
 #   POINTER_MOVE -> updates the tracked pointer position, hit-tests there,
 #            and emits POINTER_ENTER/LEAVE on hover boundary crossings.
 #   POINTER_BTN  -> hit-tests at the tracked position; a press records the
 #            press target + origin + click-to-focus; a release either DROPS
 #            an in-progress drag or (if none) synthesizes ACTIVATE on the
-#            pressed widget (a click).
+#            pressed widget (a click). A press no handler took places the
+#            caret, chooses the row or cell under it, or opens a COMBO.
+#   POINTER_SCROLL -> hit-tests at the tracked position; what no handler took
+#            scrolls the nearest container that has somewhere to go.
 #   DRAG  -> hit-tests at the tracked position.
 # The resolved target is stamped into ev, then the raw event PROPAGATES
 # (capture root->target, then bubble target->root). Higher-level events
-# (ENTER/LEAVE, ACTIVATE, DRAG_START/MOVE/DROP/END) are synthesized around
-# it. Returns DHANCHA_OK.
+# (ENTER/LEAVE, ACTIVATE, DRAG_START/MOVE/DROP/END, and from 0.13.1
+# DH_EV_CHANGE and DH_EV_FOCUS_IN/OUT) are synthesized around it.
+# Returns DHANCHA_OK.
 fn dh_dispatch(root, ev): i64 {
     if (root == 0) { return DHANCHA_ERR_BAD_WIDGET; }
     if (ev == 0)   { return DHANCHA_ERR_OTHER; }
+    var focus = dh_focus_get();
+    var r = dh__dispatch(root, ev);
+    # What had the focus may have left the tree meanwhile, and then there is nobody to tell.
+    var now = dh_focus_get();
+    if (now != focus) {
+        if (dh_widget_is_under(focus, root) == 1) { dh_emit(focus, DH_EV_FOCUS_OUT); }
+        if (dh_widget_is_under(now, root) == 1) { dh_emit(now, DH_EV_FOCUS_IN); }
+    }
+    return r;
+}
+
+# @public — is `w` the widget `top` or somewhere below it (0.13.1)?
+fn dh_widget_is_under(w, top): i64 {
+    while (w != 0) {
+        if (w == top) { return 1; }
+        w = dh_widget_parent(w);
+    }
+    return 0;
+}
+
+# The nearest widget of `kind` from `w` upwards, `w` included, or 0.
+fn dh__up_to(w, kind): i64 {
+    while (w != 0) {
+        if (dh_widget_kind(w) == kind) { return w; }
+        w = dh_widget_parent(w);
+    }
+    return 0;
+}
+
+fn dh__dispatch(root, ev): i64 {
     var kind = dh_event_kind(ev);
 
     # Tab traversal is a toolkit-level action: retarget focus, do not route
     # to the (old) focused widget, and consume the key.
     if (kind == KEY) {
+        if (dh_combo_key(ev) == 1) {
+            store64(ev + DH_E_CONSUMED, 1);
+            return DHANCHA_OK;
+        }
         if (dh_event_a(ev) == DH_KEY_TAB) {
             dh_focus_advance(root, dh_event_b(ev));
             store64(ev + DH_E_TARGET, dh_focus_get());
@@ -688,6 +775,7 @@ fn dh_dispatch(root, ev): i64 {
     if (kind == POINTER_BTN) {
         target = dh_hit_test(root, _dh_ptr_x, _dh_ptr_y);
         if (dh_event_b(ev) == 1) {
+            dh__count_click(target);
             _dh_press = target;
             _dh_press_key = dh_widget_key(target);
             _dh_press_x = _dh_ptr_x;
@@ -700,14 +788,29 @@ fn dh_dispatch(root, ev): i64 {
         }
     }
     if (kind == DRAG) { target = dh_hit_test(root, _dh_ptr_x, _dh_ptr_y); }
+    if (kind == POINTER_SCROLL) { target = dh_hit_test(root, _dh_ptr_x, _dh_ptr_y); }
 
     store64(ev + DH_E_TARGET, target);
     dh_propagate(target, ev);
 
     # higher-level synthesis, AFTER the raw event has been delivered
-    if (kind == POINTER_MOVE) { dh_drag_progress(); }
+    if (kind == POINTER_MOVE) {
+        dh_drag_progress();
+        # A press held in a field and moved selects, also past the field's edge.
+        if (_dh_press != 0) {
+            if (dh_text_editable(_dh_press) == 1) { dh_text_drag_to(_dh_press, _dh_ptr_x); }
+        }
+    }
     if (kind == POINTER_BTN) {
+        if (dh_event_b(ev) == 1) {
+            if (dh_event_consumed(ev) == 0) { dh__pressed(target); }
+        }
         if (dh_event_b(ev) == 0) { dh_pointer_release(target); }
+    }
+    if (kind == POINTER_SCROLL) {
+        if (dh_event_consumed(ev) == 0) {
+            if (dh__scrolled(target, 0 - dh_event_a(ev) * DH_WHEEL_STEP) == 1) { store64(ev + DH_E_CONSUMED, 1); }
+        }
     }
     if (kind == KEY) {
         if (target != 0) {
@@ -721,21 +824,131 @@ fn dh_dispatch(root, ev): i64 {
             # sees a working shortcut, the operator sees the text box growing junk, and neither
             # side has any indication the two are related.
             if (dh_event_consumed(ev) == 0) {
-                if (dh_text_editable(target) == 1) {
-                    if (dh_text_key(target, dh_event_a(ev)) == 1) {
-                        store64(ev + DH_E_CONSUMED, 1);
-                    }
-                }
+                if (dh__key_acts(target, dh_event_a(ev), dh_event_b(ev)) == 1) { store64(ev + DH_E_CONSUMED, 1); }
             }
         }
     }
     return DHANCHA_OK;
 }
 
+# Counts the presses in a row on one widget.
+fn dh__count_click(target): i64 {
+    var again = 0;
+    if (_dh_now != 0) {
+        if (target == _dh_click_on) {
+            if (_dh_now - _dh_click_at <= DH_DOUBLE_CLICK_MS) { again = 1; }
+        }
+    }
+    if (again == 1) { _dh_clicks = _dh_clicks + 1; } else { _dh_clicks = 1; }
+    _dh_click_on = target;
+    _dh_click_at = _dh_now;
+    return _dh_clicks;
+}
+
+# What a press does to `target` when no handler took it.
+fn dh__pressed(target): i64 {
+    if (target == 0) { return 0; }
+    if (dh_text_editable(target) == 1) { return dh_text_press_at(target, _dh_ptr_x, _dh_clicks); }
+    if (dh_widget_kind(target) == COMBO) { return dh_combo_toggle(target); }
+    var lst = dh__up_to(target, LIST);
+    if (lst != 0) {
+        var row = dh_list_index_at(lst, _dh_ptr_x, _dh_ptr_y);
+        if (row >= 0) {
+            var had = dh_list_selected(lst);
+            dh_list_select(lst, row);
+            # ⚠ Unless something inside the row took it: a button in a list keeps its own focus.
+            if (dh_focus_within(lst) == 0) { dh_focus_set(lst); }
+            if (had != row) { dh_emit(lst, DH_EV_CHANGE); }
+        }
+        return 1;
+    }
+    var grd = dh__up_to(target, GRID);
+    if (grd != 0) {
+        var cell = dh_grid_index_at(grd, _dh_ptr_x, _dh_ptr_y);
+        if (cell >= 0) {
+            var was = dh_grid_selected(grd);
+            dh_grid_select(grd, cell);
+            if (dh_focus_within(grd) == 0) { dh_focus_set(grd); }
+            if (was != cell) { dh_emit(grd, DH_EV_CHANGE); }
+        }
+        return 1;
+    }
+    return 0;
+}
+
+# What a key does to the focused `w` when no handler took it. 1 = it did something.
+fn dh__key_acts(w, sym, mods): i64 {
+    if (dh_text_editable(w) == 1) {
+        var rev = dh_text_revision();
+        var used = dh_text_key_mods(w, sym, mods);
+        if (dh_text_revision() != rev) { dh_emit(w, DH_EV_CHANGE); }
+        return used;
+    }
+    var kind = dh_widget_kind(w);
+    if (kind == LIST || kind == GRID) {
+        # ⚠ A plain key only: Ctrl+Up is nobody's here, and may be the app's.
+        if ((mods & (DH_MOD_CTRL | DH_MOD_ALT | DH_MOD_SUPER)) != 0) { return 0; }
+        if (dh_key_is_activate(sym) == 1) {
+            if (dh_widget_sel(w) < 0) { return 0; }
+            dh_emit(w, ACTIVATE);
+            return 1;
+        }
+        var before = dh_widget_sel(w);
+        var moved = 0;
+        if (kind == LIST) { moved = dh_list_key(w, sym); } else { moved = dh_grid_key(w, sym); }
+        if (dh_widget_sel(w) != before) { dh_emit(w, DH_EV_CHANGE); }
+        return moved;
+    }
+    return 0;
+}
+
+# Scrolls by `dy` px the nearest container from `w` up that can go that way. 1 = one did.
+fn dh__scrolled(w, dy): i64 {
+    while (w != 0) {
+        if (dh_scroll_by(w, dy) != 0) { return 1; }
+        w = dh_widget_parent(w);
+    }
+    return 0;
+}
+
+# @public — scroll `w` by `dy` px down its content, as far as that goes (0.13.1). How far it went: 0 for a widget
+# that does not scroll — any but a vertical LIST, a GRID, or a BOX with DH_FLAG_SCROLLS.
+fn dh_scroll_by(w, dy): i64 {
+    if (w == 0) { return 0; }
+    var kind = dh_widget_kind(w);
+    var from = dh_widget_scroll_y(w);
+    if (kind == LIST) {
+        if (dh_list_horizontal(w) == 1) { return 0; }
+        dh_list_scroll_by(w, dy);
+    } elif (kind == GRID) {
+        dh_grid_scroll_by(w, dy);
+    } elif ((dh_widget_flags(w) & DH_FLAG_SCROLLS) != 0) {
+        var to = from + dy;
+        var most = dh_scroll_content_h(w) - (dh_widget_h(w) - 2 * dh_widget_padding(w));
+        if (to > most) { to = most; }
+        if (to < 0) { to = 0; }
+        store64(w + DH_W_SCROLL_Y, to);
+    }
+    return dh_widget_scroll_y(w) - from;
+}
+
+# @public — how tall the content of a container is, from where layout put its children (0.13.1).
+fn dh_scroll_content_h(w): i64 {
+    if (w == 0) { return 0; }
+    var top = dh_widget_y(w) + dh_widget_padding(w) - dh_widget_scroll_y(w);
+    var end = top;
+    var c = dh_widget_first_child(w);
+    while (c != 0) {
+        if (dh_widget_y(c) + dh_widget_h(c) > end) { end = dh_widget_y(c) + dh_widget_h(c); }
+        c = dh_widget_next_sibling(c);
+    }
+    return end - top;
+}
+
 # ---- event queue (the dh_run pump source) --------------------------
 #
-# A DhQueue is a fixed-capacity ring of DhEvent pointers. The future
-# compositor-fd translator pushes wire events here; dh_run pops +
+# A DhQueue is a fixed-capacity ring of DhEvent pointers. An app or a test
+# pushes events here; dh_run pops +
 # dispatches. A ring (not a growable vec) so an input flood DROPS the
 # overflow rather than growing without bound (puka's kq-ring discipline).
 #
@@ -816,9 +1029,8 @@ fn dh_quit(): i64 { _dh_running = 0; return DHANCHA_OK; }
 # null events, so the ring never holds a 0 slot, but keying off emptiness
 # is the self-evidently-correct condition regardless.
 #
-# The compositor-connected loop (block on the native protocol fd, decode wire
-# events into DhEvents, run layout + present when dirty) replaces the
-# empty-check branch with an fd wait; the dispatch core is the same.
+# The loop that is connected to a compositor is `dh_loop_run` (loop.cyr,
+# 0.13.1); this one stays for a queue an app or a test fills itself.
 fn dh_run(root, q): i64 {
     if (root == 0) { return 0 - 1; }
     if (q == 0)    { return 0 - 1; }

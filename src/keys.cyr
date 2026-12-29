@@ -1,0 +1,139 @@
+# @public — dhancha KEYS: from the keys a keyboard has to the characters they stand for.
+# keys.cyr — one table of the US layout, the modifiers that are held, and the key that repeats (0.13.1).
+#
+# The compositor sends a USB HID usage of the Keyboard page (0x07) for every key: 0x04 is the key that has an A
+# on it, 0x28 is Enter. `dh_dispatch` and TEXTINPUT speak characters and DhKey. Until 0.13.1 nothing here joined
+# the two, so crab, jalwa and thoth have a table each, and an app that handed the events on typed "(" for Enter.
+#
+# ⚠ THE LAYOUT IS THE US ONE, as in those three. Another one needs its own table and a way to learn which is
+# set, and neither is here. ⚠ `dh_setu_map_input` still hands out raw usages, because crab and puka read them.
+
+# The characters of usages 0x1E to 0x38, plain and with Shift. A "\x01" is a key that is none.
+var _DH_KEYS_PLAIN = "1234567890\x01\x01\x01\x01 -=[]\\\\;'`,./";
+var _DH_KEYS_SHIFT = "!@#$%^&*()\x01\x01\x01\x01 _+{}||:\"~<>?";
+# DhKey for usages 0x49 to 0x52, less DH_KEY_UP: Insert, Home, PgUp, Delete, End, PgDn, Right, Left, Down, Up.
+var _DH_KEYS_NAMED = "6487592310";
+
+# @public — the character or DhKey of a key, or 0 for one that is neither: a modifier, or a key not known here.
+# `caps` is 1 while Caps Lock is on. ⚠ Ctrl and Alt do not change the answer: Ctrl+A is an "a" whose event says so.
+fn dh_key_sym(usage, mods, caps): i64 {
+    var shift = mods & DH_MOD_SHIFT;
+    if (usage >= 0x04) {
+        if (usage <= 0x1D) {
+            var c = 97 + usage - 0x04;
+            if ((shift ^ caps) != 0) { c = c - 32; }
+            return c;
+        }
+    }
+    if (usage == 0x28) { return DH_KEY_ENTER; }
+    if (usage == 0x29) { return DH_KEY_ESC; }
+    if (usage == 0x2A) { return DH_KEY_BACKSPACE; }
+    if (usage == 0x2B) { return DH_KEY_TAB; }
+    if (usage >= 0x1E) {
+        if (usage <= 0x38) {
+            var s = load8(_DH_KEYS_PLAIN + usage - 0x1E);
+            if (shift != 0) { s = load8(_DH_KEYS_SHIFT + usage - 0x1E); }
+            if (s == 1) { return 0; }
+            return s;
+        }
+    }
+    if (usage >= 0x3A) { if (usage <= 0x45) { return DH_KEY_F1 + usage - 0x3A; } }
+    if (usage >= 0x49) { if (usage <= 0x52) { return DH_KEY_UP + load8(_DH_KEYS_NAMED + usage - 0x49) - 48; } }
+    # The keypad: / * - + Enter, 1 to 9, 0 and the point, as with Num Lock on.
+    if (usage >= 0x54) {
+        if (usage <= 0x63) {
+            if (usage == 0x58) { return DH_KEY_ENTER; }
+            return load8("/*-+\n1234567890." + usage - 0x54);
+        }
+    }
+    if (usage == 0x64) { if (shift != 0) { return 124; } return 92; }        # the ISO key beside the left Shift
+    if (usage == 0x67) { return 61; }                                        # the keypad's =
+    return 0;
+}
+
+# @public — the DhMod bit of a modifier key, or 0.
+fn dh_key_mod(usage): i64 {
+    if (usage < 0xE0) { return 0; }
+    if (usage > 0xE7) { return 0; }
+    var k = usage & 3;                                                       # Ctrl, Shift, Alt, Super, left and right
+    if (k == 0) { return DH_MOD_CTRL; }
+    if (k == 1) { return DH_MOD_SHIFT; }
+    if (k == 2) { return DH_MOD_ALT; }
+    return DH_MOD_SUPER;
+}
+
+# ---- the keys that are held -----------------------------------------------------------------
+#
+# The desktop sends a press and a release and no repeats, so the repeat is made here, and the modifiers are
+# known from their own presses. One keyboard for the process, as there is one focus.
+
+# How long a key is held before it repeats, and how long from one repeat to the next.
+var DH_REPEAT_AFTER_MS = 400;
+var DH_REPEAT_EVERY_MS = 33;
+
+var _dh_keys_mods = 0;                 # one bit for each of the eight modifier keys, by the usage
+var _dh_keys_caps = 0;
+var _dh_keys_held = 0;                 # the usage that repeats, or 0
+var _dh_keys_due = 0;                  # when it does so next
+
+# @public — nothing is held any more: the focus went elsewhere, and the releases with it.
+fn dh_keys_reset(): i64 {
+    _dh_keys_mods = 0;
+    _dh_keys_held = 0;
+    dh_mods_set(0);
+    return DHANCHA_OK;
+}
+
+# @public — a key went down (`down` != 0) or up at `now`, in milliseconds. The character or DhKey to dispatch, or
+# 0 for none: a release, a modifier, or a key that stands for nothing. The modifiers are `dh_mods_get` then.
+fn dh_keys_feed(usage, down, now): i64 {
+    var which = dh_key_mod(usage);
+    if (which != 0) {
+        var bit = 1 << (usage - 0xE0);
+        _dh_keys_mods = _dh_keys_mods | bit;
+        if (down == 0) { _dh_keys_mods = _dh_keys_mods ^ bit; }
+        var m = 0;
+        var u = 0xE0;
+        while (u <= 0xE7) {
+            if ((_dh_keys_mods & (1 << (u - 0xE0))) != 0) { m = m | dh_key_mod(u); }
+            u = u + 1;
+        }
+        dh_mods_set(m);
+        return 0;
+    }
+    if (down == 0) {
+        if (usage == _dh_keys_held) { _dh_keys_held = 0; }
+        return 0;
+    }
+    if (usage == 0x39) {
+        _dh_keys_caps = 1 - _dh_keys_caps;
+        return 0;
+    }
+    var sym = dh_key_sym(usage, dh_mods_get(), _dh_keys_caps);
+    _dh_keys_held = 0;
+    if (sym != 0) {
+        _dh_keys_held = usage;
+        _dh_keys_due = now + DH_REPEAT_AFTER_MS;
+    }
+    return sym;
+}
+
+# @public — the milliseconds until the held key repeats, or -1 when none is held.
+fn dh_keys_due_in(now): i64 {
+    if (_dh_keys_held == 0) { return 0 - 1; }
+    if (_dh_keys_due <= now) { return 0; }
+    return _dh_keys_due - now;
+}
+
+# @public — the character or DhKey that repeats at `now`, or 0 when none is due. ⚠ Enter and Esc do not repeat: a
+# held Enter must not answer the question it opened.
+# ⚠ ONE REPEAT A CALL, AND THE NEXT IS COUNTED FROM `now`: after a frame that took long there is one step, and not
+# the burst that was missed.
+fn dh_keys_repeat(now): i64 {
+    if (dh_keys_due_in(now) != 0) { return 0; }
+    _dh_keys_due = now + DH_REPEAT_EVERY_MS;
+    var sym = dh_key_sym(_dh_keys_held, dh_mods_get(), _dh_keys_caps);
+    if (sym == DH_KEY_ENTER) { return 0; }
+    if (sym == DH_KEY_ESC) { return 0; }
+    return sym;
+}

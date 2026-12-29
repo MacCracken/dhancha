@@ -1,0 +1,180 @@
+# programs/loop_test.cyr — RUN test for the loop of a kept tree (0.13.1): over a source made here, and over a
+# real setu
+# connection whose other end is this program. Exit code = failed checks.
+include "src/lib.cyr"
+
+var g_fails = 0;
+var g_n = 0;
+fn check(got, want): i64 {
+    g_n = g_n + 1;
+    if (got == want) { return 0; }
+    g_fails = g_fails + 1;
+    print("check ", 6); fmt_int(g_n); print(": got ", 6); fmt_int(got);
+    print(", want ", 7); fmt_int(want); print("\n", 1);
+    return 1;
+}
+
+# ---- a source that plays a script -------------------------------------------------------------
+# Rows of { kind, a, b }. A kind of -1 is "nothing pending", which is where a frame is drawn; -2 is a lost desktop.
+var g_script = 0;
+var g_len = 0;
+var g_at = 0;
+var g_frames = 0;
+var g_refuse = 0;                      # so many presents are refused with -45
+var g_refused = 0;
+var g_w = 0;
+var g_h = 0;
+
+fn s_poll(ctx): i64 {
+    if (g_at >= g_len) { return 0; }
+    var row = g_script + g_at * 24;
+    g_at = g_at + 1;
+    var kind = load64(row);
+    if (kind == 0 - 1) { return 0; }
+    if (kind == 0 - 2) { return 0 - 6; }
+    var ev = dh_event_scratch(kind);
+    dh_event_set_payload(ev, load64(row + 8), load64(row + 16));
+    return ev;
+}
+fn s_present(ctx, surf, font): i64 {
+    if (g_refuse > 0) { g_refuse = g_refuse - 1; g_refused = g_refused + 1; return 0 - 45; }
+    dh_surface_render(surf, font);
+    g_frames = g_frames + 1;
+    g_w = dh_surface_width(surf);
+    g_h = dh_surface_height(surf);
+    return 0;
+}
+fn play(surf, rows, n): i64 {
+    var fds[8];
+    sys_pipe(&fds);
+    # Something to read, always: the script says when there is nothing.
+    file_write(load32(&fds + 4), "x", 1);
+    var src: i64[4];
+    src[0] = 0;
+    src[1] = load32(&fds);
+    src[2] = &s_poll;
+    src[3] = &s_present;
+    g_script = rows; g_len = n; g_at = 0; g_frames = 0; g_refused = 0;
+    var r = dh_loop_run(surf, 0, &src);
+    file_close(load32(&fds));
+    file_close(load32(&fds + 4));
+    return r;
+}
+
+var g_closed = 0;
+var g_sized = 0;
+fn on_root(w, ev): i64 {
+    if (dh_event_kind(ev) == WINDOW_CLOSE) { g_closed = g_closed + 1; }
+    if (dh_event_kind(ev) == WINDOW_CONFIGURE) { g_sized = dh_event_a(ev); }
+    if (dh_event_kind(ev) == KEY) { if (dh_event_a(ev) == DH_KEY_ESC) { dh_quit(); return 1; } }
+    return 0;
+}
+
+var g_typed: i64[36] = {
+    KEY, 0xE1, 1, KEY, 0x0B, 1, KEY, 0x0B, 0, KEY, 0xE1, 0, KEY, 0x0C, 1, KEY, 0x0C, 0, KEY, 0x28, 1, KEY, 0x28, 0,
+    -1, 0, 0, -1, 0, 0, WINDOW_CLOSE, 0, 0, -1, 0, 0
+};
+var g_moved: i64[27] = {
+    -1, 0, 0, WINDOW_CONFIGURE, 320, 240, -1, 0, 0, POINTER_MOVE, 190, 90, -1, 0, 0, POINTER_MOVE, 191, 90, -1, 0, 0,
+    KEY, 0x29, 1, -1, 0, 0
+};
+var g_lost: i64[15] = { -1, 0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0, -2, 0, 0 };
+
+fn t_script(): i64 {
+    var surf = dh_surface_new(200, 100);
+    var root = dh_widget_new(WINDOW);
+    dh_widget_set_handler(root, &on_root);
+    var t = dh_text_new(64);
+    dh_widget_set_pref(t, 150, 20);
+    dh_widget_add_child(root, t);
+    dh_surface_set_root(surf, root);
+    dh_reset_input();
+    dh_focus_set(t);
+
+    # Usages in, characters out: H with Shift, i, and Enter which types nothing. Then the window is closed.
+    check(play(surf, &g_typed, 12), 0);
+    check(streq(dh_widget_text(t), "Hi"), 1);
+    check(g_closed, 1);
+    check(g_frames, 1);                                  # one for all that came at once, and none when nothing did
+
+    # A new size reaches the app and the frame; a pointer over nothing new draws nothing.
+    dh_reset_input();
+    dh_focus_set(t);
+    check(play(surf, &g_moved, 9), 0);
+    check(g_sized, 320);
+    check(g_w, 320);
+    check(g_h, 240);
+    check(g_frames, 3);                                  # the first, the new size, the pointer's arrival over the root
+    check(dh_widget_w(root), 320);
+
+    # A present that is refused for now is asked for again, and a desktop that is gone ends the loop with its code.
+    g_refuse = 2;
+    check(play(surf, &g_lost, 5), 0 - 6);
+    check(g_refused, 2);
+    check(g_frames, 1);
+
+    # The focus lost with a key down: it does not go on repeating.
+    dh_loop_feed(surf, key_event(0x04, 1), 10000);
+    dh_loop_repeat(surf, 10400);
+    check(dh_text_len(t), 4);
+    var away = dh_event_new(FOCUS);
+    dh_loop_feed(surf, away, 10410);
+    dh_loop_repeat(surf, 11000);
+    check(dh_text_len(t), 4);
+    check(dh_loop_run(0, 0, 0), 0 - 1);
+    return 0;
+}
+fn key_event(usage, down): i64 {
+    var ev = dh_event_new(KEY);
+    dh_event_set_payload(ev, usage, down);
+    return ev;
+}
+
+# ---- a real connection: frames of setu's own codec over the socket it speaks on Linux ----------
+fn put(fd, m): i64 { return setu_send(fd, m); }
+
+fn t_setu(): i64 {
+    var fds[8];
+    check(sys_socketpair(SETU_AF_UNIX, SETU_SOCK_SEQPACKET, 0, &fds), 0);
+    var c = alloc(SETU_C_SZ);
+    var i = 0;
+    while (i < SETU_C_SZ) { store8(c + i, 0); i = i + 1; }
+    store64(c + SETU_C_FD, load32(&fds));
+    var peer = load32(&fds + 4);
+
+    var surf = dh_surface_new(120, 40);
+    var root = dh_widget_new(WINDOW);
+    var t = dh_text_new(16);
+    dh_widget_add_child(root, t);
+    dh_surface_set_root(surf, root);
+    dh_reset_input();
+    dh_focus_set(t);
+    # All of it is there before the loop begins; a close as the last ends it before anything has to be presented.
+    put(peer, setu_input_key(1, 0x1F, 1));
+    put(peer, setu_input_key(1, 0x1F, 0));
+    put(peer, setu_input_key(1, 0xE5, 1));
+    put(peer, setu_input_key(1, 0x2E, 1));
+    put(peer, setu_input_key(1, 0x2E, 0));
+    put(peer, setu_input_key(1, 0xE5, 0));
+    put(peer, setu_input_key(1, 0x20, 1));
+    put(peer, setu_close(1));
+    check(dh_client_run(c, surf, 0), 0);
+    check(streq(dh_widget_text(t), "2+3"), 1);
+    # The releases were asked for: without them Shift would never be let go.
+    check(load64(c + SETU_C_FLAGS) & SETU_SURF_FULL_KEYS, SETU_SURF_FULL_KEYS);
+    # The other end gone
+    sys_close(peer);
+    check(dh_client_run(c, surf, 0), 0 - 6);
+    check(dh_client_run(0, surf, 0), 0 - 6);
+    return 0;
+}
+
+fn main(): i64 {
+    alloc_init();
+    t_script();
+    t_setu();
+    return g_fails;
+}
+var rc = main();
+if (rc > 255) { rc = 255; }
+syscall(SYS_EXIT, rc);

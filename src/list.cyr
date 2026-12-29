@@ -290,6 +290,26 @@ fn dh_list_step(lst, delta): i64 {
     return i;
 }
 
+# @public — what a key does to a list (0.13.1): the arrows of its own axis, Page Up and Down by what is in view,
+# Home and End. The selection moves and stays in view. 1 = the key was one of these.
+fn dh_list_key(lst, sym): i64 {
+    if (lst == 0) { return 0; }
+    var back = DH_KEY_UP;
+    var on = DH_KEY_DOWN;
+    if (dh_list_horizontal(lst) == 1) { back = DH_KEY_LEFT; on = DH_KEY_RIGHT; }
+    if (sym == back) { dh_list_step(lst, 0 - 1); return 1; }
+    if (sym == on)   { dh_list_step(lst, 1); return 1; }
+    var n = dh_list_count(lst);
+    if (sym == DH_KEY_HOME) { dh_list_step(lst, 0 - n); return 1; }
+    if (sym == DH_KEY_END)  { dh_list_select(lst, 0); dh_list_step(lst, n); return 1; }
+    var page = 1;
+    if (dh_list_row_h(lst) > 0) { page = dh_list_view(lst) / (dh_list_row_h(lst) + dh_widget_gap(lst)); }
+    if (page < 1) { page = 1; }
+    if (sym == DH_KEY_PGUP) { dh_list_step(lst, 0 - page); return 1; }
+    if (sym == DH_KEY_PGDN) { dh_list_step(lst, page); return 1; }
+    return 0;
+}
+
 # @public — does keyboard focus sit on `wgt` or anywhere beneath it?
 # ⚠ A LIST's selection is drawn ACCENTED when the list has focus and MUTED when it does not, which is
 # the universal convention and the thing crab, puka and the launcher each re-derived. "Or beneath" is

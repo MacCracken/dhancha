@@ -1,6 +1,6 @@
 # dhancha — Roadmap
 
-> **Last updated:** 2026-12-24, at **0.13.0**.
+> **Last updated:** 2026-12-28, at **0.13.1**.
 >
 > This file tracks **forward-facing work only**. A finished item leaves. What already shipped is in
 > [`CHANGELOG.md`](../../CHANGELOG.md), release by release, with the measurement each claim rests
@@ -44,24 +44,6 @@ blocks that a caller's allocation scope takes away.
 
 ## Scheduled
 
-### The compositor-connected loop
-
-`dh_run` (`src/event.cyr:822`) pumps an in-memory `DhQueue` until it drains; its own header says
-what replaces that: *"the compositor-connected loop (block on the native protocol fd, decode wire
-events into DhEvents, run layout + present when dirty) replaces the empty-check branch with an fd
-wait; the dispatch core is the same"* (`src/event.cyr:819-821`), and `src/event.cyr:17-20` still
-calls the fd source *"a later bite"* and names the queue as the seam it will feed. The two halves it
-needs already exist: `dh_client_next_event` / `dh_client_poll_event` decode a setu frame into a
-`DhEvent` (`src/setu_input.cyr`, `dh_setu_read_event` / `dh_setu_poll_event`), and
-`dh_client_present` renders and submits (`src/dh_client.cyr`). What does not exist is the loop that
-joins them for a **retained-mode** app: wait on `dh_client_fd(c)`, drain with `dh_client_poll_event`
-into `dh_dispatch`, re-layout and present when the surface is dirty (`DH_S_DIRTY`,
-`src/surface.cyr`), and honour `dh_quit`. crab does not need it — an immediate-mode app rebuilds
-its tree per frame and drives `dh_client_poll_event` itself, which is the loop `dh_client.cyr`'s
-header prescribes for *"an app that redraws on its own"* — so this ships when a retained-mode
-consumer asks, and its gate is the discipline `sovereign-desktop.md` names: synthetic frames in,
-decoded events and one present out, headless (`programs/poll_test.cyr` is the shape).
-
 ### TREE, and COLUMNS as a browser — designed with caller-owned state
 
 The standing ask of the archived filing
@@ -90,16 +72,16 @@ needs; when one does, the design rule above is the whole of the requirement.
   in its library face (`kashi_attach_unicode_table`), which this repo does not vendor (`cyrius.cyml`,
   the `[deps.kashi]` ⛔). A consumer that needs more needs a wider bitmap font first; under a scalable
   face the scalar reaches rekha's cmap and the face answers.
-- **On agnos the blocking read spins.** Since 0.13.0 `dh_client_next_event` waits there as it does on
-  Linux, and no longer ends an idle app after 8 s of silence. The wait is setu's (`setu_read_blk_ms`),
-  and on agnos it asks in a loop, preemptibly, so an idle app keeps a core busy. agnos can wait on a
-  channel since 1.57.18 and cyrius wraps it since 6.7.22 (`fd_wait_ready`); using it is on setu's own
-  roadmap. ⚠ The agnos arm has not been run: the wait is proven on Linux, with setu's deadline cut
-  short to stand in for agnos's (`programs/poll_test.cyr`).
-- **`src/` compiles below this pin until crab and puka move.** Both build `dist/dhancha.cyr` on cyrius
-  6.7.18 (`grep '^cyrius = ' ../crab/cyrius.cyml ../puka/cyrius.cyml`), so no syntax newer than that can
-  land here yet. It would fail loudly there. The silent case, a lone `!` below 6.7.3, has no consumer
-  left to meet, and its CI step went at 0.13.0.
+- **On agnos the blocking read spins.** `dh_client_next_event` waits in setu (`setu_read_blk_ms`), which there
+  asks in a loop, preemptibly, so an app that uses it keeps a core busy while idle. `dh_client_run` (0.13.1) waits
+  with `fd_wait_ready` and does not. ⚠ Neither has been run on agnos.
+- **One keyboard layout.** `dh_key_sym` (`src/keys.cyr`) is the US one. Another needs its table and a way to learn
+  which is set, which no setu message says. Compose keys and input methods need more than that.
+- **No clipboard.** `dh_text_insert_str` and the selection (0.13.1) are the two ends of it; what is missing is a setu
+  message and the compositor's half (aethersafha D9), and Ctrl chords that reach a client (its SK2, SK3). abacus
+  plans it for its 3.1.0.
+- **A COMBO is for a tree that is kept.** Its open list lives in the tree, so one built in a frame arena loses it
+  with the frame. An app like crab wants the list's state in its own hands, as with TREE above.
 - **An allocation scope opens after the first poll and the first frame.** Since cyrius 6.7.19 a program
   can send every `alloc` to a scope of its own (`alloc_push`) and take it all back at once. A block that a
   library makes on first use and keeps goes back with it, and the next call uses it all the same. The
@@ -121,11 +103,6 @@ needs; when one does, the design rule above is the whole of the requirement.
   Until then: poll once and draw one frame, the largest and most detailed there will be, before the first
   scope opens. After that the same poll and frame in a scope overwrote nothing and drew the same pixels,
   with the system font (`poll_test` holds it) and with Liberation Sans.
-- **A synthesized event is allocated.** `dh_emit` and `dh_emit_drag` (`src/event.cyr`) make their 56 B
-  event with `dh_event_new`, never freed, so a hover crossing costs 112 B and a drag 56 B for every
-  motion. The event a handler gets there may be kept for good today, and a stack copy would end that;
-  `dh_event_copy` is the way out when a consumer that uses `dh_dispatch` asks. crab does not
-  (`crab/src/app.cyr`), and neither does puka.
 - **No kerning.** `dh_text_advance` (`src/surface.cyr`) is `rekha_char_advance_px` per
   codepoint. rekha publishes pair kerning — `rekha_kern_pair_px`, `rekha_gpos_kern_pair`
   (`lib/rekha.cyr`, 0.6.5 / 0.6.6) — and nothing here reads it. A run's width and its caret would
@@ -170,7 +147,6 @@ needs; when one does, the design rule above is the whole of the requirement.
 
 ## What would legitimately reopen an item here
 
-- A retained-mode consumer that wants `dh_run` on the transport fd → *The compositor-connected loop*.
 - A consumer naming the state a TREE or a miller browser must keep → the design rule above.
 - A label the system font cannot show → *Only what kashi's cells hold*.
 

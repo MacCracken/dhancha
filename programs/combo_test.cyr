@@ -1,0 +1,169 @@
+# programs/combo_test.cyr — RUN test for COMBO: choosing by keys and by the pointer, where the list opens, and what an
+# opening costs (0.13.1). Exit code = failed checks.
+include "src/lib.cyr"
+
+var g_fails = 0;
+var g_n = 0;
+fn check(got, want): i64 {
+    g_n = g_n + 1;
+    if (got == want) { return 0; }
+    g_fails = g_fails + 1;
+    print("check ", 6); fmt_int(g_n); print(": got ", 6); fmt_int(got);
+    print(", want ", 7); fmt_int(want); print("\n", 1);
+    return 1;
+}
+
+var g_changes = 0;
+var g_under = 0;
+fn on_combo(w, ev): i64 { if (dh_event_kind(ev) == DH_EV_CHANGE) { g_changes = g_changes + 1; } return 0; }
+fn on_under(w, ev): i64 { if (dh_event_kind(ev) == POINTER_BTN) { g_under = g_under + 1; } return 0; }
+
+fn send(root, kind, a, b): i64 {
+    var ev = dh_event_new(kind);
+    dh_event_set_payload(ev, a, b);
+    return dh_dispatch(root, ev);
+}
+fn click(root, x, y): i64 {
+    send(root, POINTER_MOVE, x, y);
+    send(root, POINTER_BTN, 1, 1);
+    return send(root, POINTER_BTN, 1, 0);
+}
+fn children(w): i64 {
+    var n = 0;
+    var c = dh_widget_first_child(w);
+    while (c != 0) { n = n + 1; c = dh_widget_next_sibling(c); }
+    return n;
+}
+
+fn main(): i64 {
+    alloc_init();
+    var items: i64[12];
+    items[0] = "meter"; items[1] = "kilometer"; items[2] = "centimeter"; items[3] = "millimeter"; items[4] = "mile";
+    items[5] = "yard"; items[6] = "foot"; items[7] = "inch"; items[8] = "nautical mile";
+    var root = dh_widget_new(WINDOW);
+    var c = dh_combo_new(&items, 9);
+    dh_widget_set_hint(c, "Select unit");
+    dh_widget_set_pref(c, 120, 24);
+    dh_widget_set_offset(c, 20, 10);
+    dh_widget_set_handler(c, &on_combo);
+    var under = dh_widget_new(BUTTON);
+    dh_widget_set_pref(under, 200, 40);
+    dh_widget_set_offset(under, 150, 200);
+    dh_widget_set_handler(under, &on_under);
+    dh_widget_add_child(root, c);
+    dh_widget_add_child(root, under);
+    var surf = dh_surface_new(400, 300);
+    dh_surface_set_root(surf, root);
+    dh_layout_apply(root, 400, 300);
+
+    check(dh_combo_selected(c), 0 - 1);
+    check(dh_combo_select(c, 9), 0 - 1);
+    check(dh_combo_select(c, 4), 4);
+    check(streq(dh_widget_text(c), "mile"), 1);
+    check(g_changes, 0);                                 # by the app: no event
+    dh_surface_render(surf, 0);
+
+    # A click opens it below the box, over everything, with the choice selected.
+    click(root, 30, 20);
+    check(dh_combo_is_open(c), 1);
+    var layer = dh_widget_last_child(root);
+    var lst = dh_widget_first_child(layer);
+    check(dh_widget_kind(lst), LIST);
+    check(dh_list_count(lst), 9);
+    check(dh_list_selected(lst), 4);
+    check(dh_widget_x(lst), 20);
+    check(dh_widget_y(lst), 34);
+    check(dh_widget_h(lst), 9 * 24 + 8 + 10);
+    check(dh_widget_w(lst) >= 13 * 9 + 6 + 10, 1);       # as wide as its longest text needs
+    check(dh_focus_get(), lst);
+    # The keys go to the list, and Enter takes the row.
+    send(root, KEY, DH_KEY_DOWN, 0);
+    check(dh_list_selected(lst), 5);
+    send(root, KEY, DH_KEY_ENTER, 0);
+    check(dh_combo_is_open(c), 0);
+    check(dh_combo_selected(c), 5);
+    check(g_changes, 1);
+    check(children(root), 2);
+    check(dh_focus_get(), c);
+    # Enter opens it, Esc leaves things as they were.
+    send(root, KEY, DH_KEY_ENTER, 0);
+    check(dh_combo_is_open(c), 1);
+    send(root, KEY, DH_KEY_HOME, 0);
+    send(root, KEY, DH_KEY_ESC, 0);
+    check(dh_combo_is_open(c), 0);
+    check(dh_combo_selected(c), 5);
+    check(g_changes, 1);
+    # Tab closes it and goes on from the box.
+    send(root, KEY, DH_KEY_DOWN, 0);
+    check(dh_combo_is_open(c), 1);
+    send(root, KEY, DH_KEY_TAB, 0);
+    check(dh_combo_is_open(c), 0);
+    check(dh_focus_get(), under);
+
+    # A click on a row takes that one, and one beside the list only closes it.
+    click(root, 30, 20);
+    send(root, POINTER_MOVE, 30, 34 + 5 + 25 * 2 + 3);
+    check(dh_list_selected(lst), 2);                     # the row under the pointer is the one a click takes
+    click(root, 30, 34 + 5 + 25 * 2 + 3);
+    check(dh_combo_selected(c), 2);
+    check(g_changes, 2);
+    click(root, 30, 20);
+    g_under = 0;
+    click(root, 300, 220);
+    check(dh_combo_is_open(c), 0);
+    check(g_under, 1);                                   # the release alone: the press went no further than the layer
+    check(dh_combo_selected(c), 2);
+    # The box again closes it.
+    click(root, 30, 20);
+    click(root, 30, 20);
+    check(dh_combo_is_open(c), 0);
+
+    # With no room below, above; with too little on both sides, as high as there is, and it scrolls.
+    dh_widget_set_offset(c, 20, 260);
+    dh_layout_apply(root, 400, 300);
+    dh_combo_open(c);
+    check(dh_widget_y(lst) + dh_widget_h(lst), 260);
+    dh_combo_close();
+    dh_widget_set_offset(c, 20, 40);
+    dh_surface_resize(surf, 400, 160);
+    dh_layout_apply(root, 400, 160);
+    dh_combo_select(c, 8);
+    dh_combo_open(c);
+    check(dh_widget_y(lst), 64);
+    check(dh_widget_y(lst) + dh_widget_h(lst), 160);
+    check(dh_widget_scroll_y(lst) > 0, 1);               # the choice is in view
+    var last = dh_list_row_at(lst, 8);
+    check(dh_widget_y(last) + dh_widget_h(last) <= 160, 1);
+    var off = dh_widget_scroll_y(lst);
+    send(root, POINTER_MOVE, 30, 100);
+    send(root, POINTER_SCROLL, 1, 0);
+    check(dh_widget_scroll_y(lst) < off, 1);
+    dh_combo_close();
+
+    # A tree that is swapped while the list is open does not keep it.
+    dh_combo_open(c);
+    dh_reset_input();
+    check(dh_combo_is_open(c), 0);
+    check(children(root), 2);
+    # Opening costs nothing once its rows are made, whatever the frame arena is.
+    dh_combo_open(c); dh_combo_close();
+    var before = alloc_used();
+    var i = 0;
+    while (i < 50) { dh_combo_open(c); dh_combo_close(); i = i + 1; }
+    check(alloc_used() - before, 0);
+
+    # Other texts, none, and a root that would lay the list out in its row.
+    dh_combo_set_items(c, 0, 5);
+    check(dh_combo_open(c), DHANCHA_ERR_BAD_ARG);
+    check(dh_combo_selected(c), 0 - 1);
+    var row = dh_widget_new(BOX);
+    dh_widget_set_layout(row, BOX_H);
+    var c2 = dh_combo_new(&items, 3);
+    dh_widget_add_child(row, c2);
+    check(dh_combo_open(c2), DHANCHA_ERR_BAD_WIDGET);
+    check(dh_combo_open(under), DHANCHA_ERR_BAD_WIDGET);
+    return g_fails;
+}
+var rc = main();
+if (rc > 255) { rc = 255; }
+syscall(SYS_EXIT, rc);

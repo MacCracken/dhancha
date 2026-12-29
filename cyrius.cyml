@@ -7,9 +7,8 @@ repository = "https://github.com/MacCracken/dhancha"
 language = "cyrius"
 cyrius = "6.7.24"
 # ⛔ THIS IS NOT THE ONLY COMPILER THAT READS src/ (0.11.0). Consumers compile `dist/dhancha.cyr` on
-# THEIR pins: crab and puka are both on 6.7.18, so syntax from 6.7.19 on cannot go in src/ yet. It fails
-# loudly there. What failed silently, a lone `!` below 6.7.3, no consumer can meet any more, and the CI
-# step that held it is gone (0.13.0).
+# THEIR pins, so syntax newer than the oldest of those cannot go in src/. crab and puka are on 6.7.24
+# too since 0.13.1.
 
 # dhancha is a library — no CLI binary. `cyrius build` targets a smoke
 # program that links the full include chain to prove lib.cyr parses clean.
@@ -70,6 +69,11 @@ modules = [
     "src/theme.cyr",
     "src/table.cyr",
     "src/surface.cyr",
+    # 0.13.1. combo.cyr reads surface.cyr's text measure and event.cyr's kinds; loop.cyr is what dh_client.cyr
+    # hands its connection to.
+    "src/keys.cyr",
+    "src/combo.cyr",
+    "src/loop.cyr",
     "src/setu_client.cyr",
     "src/setu_input.cyr",
     "src/dh_client.cyr",

@@ -132,6 +132,158 @@ fn dh_text_decode(s, at, cpp): i64 {
     return need + 1;
 }
 
+# ============================================================================================
+# THE SELECTION (0.13.1)
+# ============================================================================================
+# It runs from the MARK to the caret, either way round: the mark is where it began and stays, the caret is the
+# end that moves. A mark of -1, or one at the caret, is no selection. Both are byte offsets at character starts.
+#
+# What an edit does to it is in one place each: an insert replaces it, Backspace and Delete remove it, a plain
+# movement of the caret ends it, and a movement with Shift extends it.
+
+# Changes to any field's text, counted: how `dh_dispatch` knows that a key changed something.
+var _dh_text_rev = 0;
+fn dh_text_revision(): i64 { return _dh_text_rev; }
+
+# @public — the mark, or -1.
+fn dh_text_mark(w): i64 {
+    if (dh_text_editable(w) == 0) { return 0 - 1; }
+    return load64(w + DH_W_MARK);
+}
+
+# @public — the first and the byte after the last of the selected text; equal, at the caret, when there is none.
+fn dh_text_sel_from(w): i64 {
+    if (dh_text_editable(w) == 0) { return 0; }
+    var m = load64(w + DH_W_MARK);
+    var c = load64(w + DH_W_CARET);
+    if (m < 0) { return c; }
+    if (m < c) { return m; }
+    return c;
+}
+fn dh_text_sel_to(w): i64 {
+    if (dh_text_editable(w) == 0) { return 0; }
+    var m = load64(w + DH_W_MARK);
+    var c = load64(w + DH_W_CARET);
+    if (m > c) { return m; }
+    return c;
+}
+fn dh_text_has_sel(w): i64 {
+    if (dh_text_sel_to(w) > dh_text_sel_from(w)) { return 1; }
+    return 0;
+}
+
+# An offset within the text, moved back to the start of the character it falls in.
+fn dh_text__at(w, at): i64 {
+    var buf = load64(w + DH_W_TEXT);
+    var len = load64(w + DH_W_TEXT_LEN);
+    if (at < 0) { return 0; }
+    if (at >= len) { return len; }
+    while (at > 0) {
+        if (dh_text__is_cont(load8(buf + at)) == 0) { return at; }
+        at = at - 1;
+    }
+    return 0;
+}
+
+# @public — select from byte `from` to byte `to`, where the caret goes.
+fn dh_text_select(w, from, to): i64 {
+    if (dh_text_editable(w) == 0) { return DHANCHA_ERR_BAD_WIDGET; }
+    store64(w + DH_W_MARK, dh_text__at(w, from));
+    store64(w + DH_W_CARET, dh_text__at(w, to));
+    return DHANCHA_OK;
+}
+fn dh_text_select_all(w): i64 { return dh_text_select(w, 0, dh_text_len(w)); }
+fn dh_text_select_none(w): i64 {
+    if (dh_text_editable(w) == 0) { return DHANCHA_ERR_BAD_WIDGET; }
+    store64(w + DH_W_MARK, 0 - 1);
+    return DHANCHA_OK;
+}
+
+# Take the bytes `from` to `to` out of the text; the caret goes to where they were. -> how many.
+fn dh_text__cut(w, from, to): i64 {
+    if (to <= from) { return 0; }
+    var buf = load64(w + DH_W_TEXT);
+    var len = load64(w + DH_W_TEXT_LEN);
+    var i = to;
+    while (i <= len) {
+        store8(buf + from + i - to, load8(buf + i));
+        i = i + 1;
+    }
+    store64(w + DH_W_TEXT_LEN, len - (to - from));
+    store64(w + DH_W_CARET, from);
+    store64(w + DH_W_MARK, 0 - 1);
+    _dh_text_rev = _dh_text_rev + 1;
+    return to - from;
+}
+
+# @public — remove the selected text. -> bytes removed.
+fn dh_text_delete_sel(w): i64 {
+    if (dh_text_editable(w) == 0) { return 0; }
+    return dh_text__cut(w, dh_text_sel_from(w), dh_text_sel_to(w));
+}
+
+# @public — put a cstring where the selection or the caret is, as a paste does. -> bytes inserted: all of them,
+# or 0 with nothing changed when they do not fit. ⚠ A line end or another control is not one a single-line field
+# can show: the caller decides what becomes of those.
+fn dh_text_insert_str(w, s): i64 {
+    if (dh_text_editable(w) == 0) { return 0; }
+    if (s == 0) { return 0; }
+    var n = strlen(s);
+    var from = dh_text_sel_from(w);
+    var gone = dh_text_sel_to(w) - from;
+    var len = load64(w + DH_W_TEXT_LEN);
+    if (n == 0) { return 0; }
+    if (len - gone + n + 1 > load64(w + DH_W_TEXT_CAP)) { return 0; }
+    dh_text__cut(w, from, from + gone);
+    dh_text__open(w, from, n);
+    memcpy(load64(w + DH_W_TEXT) + from, s, n);
+    return n;
+}
+
+# Make room for `n` bytes at `at`; the caret goes behind them. The caller has checked that they fit.
+fn dh_text__open(w, at, n): i64 {
+    var buf = load64(w + DH_W_TEXT);
+    var len = load64(w + DH_W_TEXT_LEN);
+    # Shift the tail right by n, back to front so overlapping ranges do not eat themselves.
+    var i = len;
+    while (i >= at) {
+        store8(buf + i + n, load8(buf + i));
+        i = i - 1;
+    }
+    store64(w + DH_W_TEXT_LEN, len + n);
+    store64(w + DH_W_CARET, at + n);
+    store64(w + DH_W_MARK, 0 - 1);
+    _dh_text_rev = _dh_text_rev + 1;
+    return DHANCHA_OK;
+}
+
+# Is the byte part of a word: a letter, a digit, "_", or any character past ASCII?
+fn dh_text__in_word(b): i64 {
+    if (b >= 0x80) { return 1; }
+    if (b >= 48) { if (b <= 57) { return 1; } }
+    if (b == 95) { return 1; }
+    var low = b | 32;
+    if (low >= 97) { if (low <= 122) { return 1; } }
+    return 0;
+}
+
+# @public — the start of the word before byte `at`, and the end of the one after it.
+fn dh_text_word_left(w, at): i64 {
+    if (dh_text_editable(w) == 0) { return 0; }
+    var buf = load64(w + DH_W_TEXT);
+    while (at > 0) { if (dh_text__in_word(load8(buf + at - 1)) == 1) { break; } at = at - 1; }
+    while (at > 0) { if (dh_text__in_word(load8(buf + at - 1)) == 0) { break; } at = at - 1; }
+    return at;
+}
+fn dh_text_word_right(w, at): i64 {
+    if (dh_text_editable(w) == 0) { return 0; }
+    var buf = load64(w + DH_W_TEXT);
+    var len = load64(w + DH_W_TEXT_LEN);
+    while (at < len) { if (dh_text__in_word(load8(buf + at)) == 1) { break; } at = at + 1; }
+    while (at < len) { if (dh_text__in_word(load8(buf + at)) == 0) { break; } at = at + 1; }
+    return at;
+}
+
 # @public — a new TEXTINPUT with a `cap`-byte buffer (capacity INCLUDES the NUL terminator).
 fn dh_text_new(cap): i64 {
     var w = dh_widget_new(DhWidgetKind.TEXTINPUT);
@@ -182,6 +334,7 @@ fn dh_text_attach(w, buf, cap, len): i64 {
     if (c > n) { c = n; }
     if (c < 0) { c = 0; }
     store64(w + DH_W_CARET, c);
+    if (load64(w + DH_W_MARK) > n) { store64(w + DH_W_MARK, 0 - 1); }
     return DHANCHA_OK;
 }
 
@@ -205,70 +358,43 @@ fn dh_text_clear(w): i64 {
     store8(load64(w + DH_W_TEXT), 0);
     store64(w + DH_W_TEXT_LEN, 0);
     store64(w + DH_W_CARET, 0);
+    store64(w + DH_W_MARK, 0 - 1);
+    _dh_text_rev = _dh_text_rev + 1;
     return DHANCHA_OK;
 }
 
-# @public — insert codepoint `cp` at the caret; the caret advances past it. -> bytes inserted, or 0.
+# @public — insert codepoint `cp` at the caret, in place of the selection if there is one (0.13.1); the caret
+# goes past it. -> bytes inserted, or 0.
 # ⚠ A FULL BUFFER REFUSES AND RETURNS 0 — it does not truncate the codepoint to fit. Writing 2 of a
 # 3-byte sequence would corrupt the string rather than fill it, and the caller cannot tell from a
-# byte count that it happened.
+# byte count that it happened. The selection is then left as it was.
 fn dh_text_insert(w, cp): i64 {
     if (dh_text_editable(w) == 0) { return 0; }
     var n = dh_text_utf8_len(cp);
     if (n == 0) { return 0; }
-    var buf = load64(w + DH_W_TEXT);
-    var len = load64(w + DH_W_TEXT_LEN);
-    var cap = load64(w + DH_W_TEXT_CAP);
-    if (len + n + 1 > cap) { return 0; }
-    var at = load64(w + DH_W_CARET);
-    # Shift the tail right by n, back to front so overlapping ranges do not eat themselves.
-    var i = len;
-    while (i >= at) {
-        store8(buf + i + n, load8(buf + i));
-        i = i - 1;
-    }
-    dh_text__encode(buf, at, cp);
-    store64(w + DH_W_TEXT_LEN, len + n);
-    store64(w + DH_W_CARET, at + n);
-    store8(buf + len + n, 0);
+    var from = dh_text_sel_from(w);
+    var gone = dh_text_sel_to(w) - from;
+    if (load64(w + DH_W_TEXT_LEN) - gone + n + 1 > load64(w + DH_W_TEXT_CAP)) { return 0; }
+    dh_text__cut(w, from, from + gone);
+    dh_text__open(w, from, n);
+    dh_text__encode(load64(w + DH_W_TEXT), from, cp);
     return n;
 }
 
-# @public — delete the character BEFORE the caret. -> bytes removed.
+# @public — delete the selection, or the character BEFORE the caret. -> bytes removed.
 fn dh_text_backspace(w): i64 {
     if (dh_text_editable(w) == 0) { return 0; }
+    if (dh_text_has_sel(w) == 1) { return dh_text_delete_sel(w); }
     var at = load64(w + DH_W_CARET);
-    if (at <= 0) { return 0; }
-    var buf = load64(w + DH_W_TEXT);
-    var len = load64(w + DH_W_TEXT_LEN);
-    var from = dh_text__prev(buf, at);
-    var n = at - from;
-    var i = at;
-    while (i <= len) {
-        store8(buf + i - n, load8(buf + i));
-        i = i + 1;
-    }
-    store64(w + DH_W_TEXT_LEN, len - n);
-    store64(w + DH_W_CARET, from);
-    return n;
+    return dh_text__cut(w, dh_text__prev(load64(w + DH_W_TEXT), at), at);
 }
 
-# @public — delete the character AT the caret (Delete, not Backspace). -> bytes removed.
+# @public — delete the selection, or the character AT the caret (Delete, not Backspace). -> bytes removed.
 fn dh_text_delete(w): i64 {
     if (dh_text_editable(w) == 0) { return 0; }
-    var buf = load64(w + DH_W_TEXT);
-    var len = load64(w + DH_W_TEXT_LEN);
+    if (dh_text_has_sel(w) == 1) { return dh_text_delete_sel(w); }
     var at = load64(w + DH_W_CARET);
-    if (at >= len) { return 0; }
-    var to = dh_text__next(buf, at, len);
-    var n = to - at;
-    var i = to;
-    while (i <= len) {
-        store8(buf + i - n, load8(buf + i));
-        i = i + 1;
-    }
-    store64(w + DH_W_TEXT_LEN, len - n);
-    return n;
+    return dh_text__cut(w, at, dh_text__next(load64(w + DH_W_TEXT), at, load64(w + DH_W_TEXT_LEN)));
 }
 
 # @public — move the caret `delta` CHARACTERS (not bytes). -> the new byte offset.
@@ -343,6 +469,7 @@ fn dh_text_set(w, s): i64 {
     store8(buf + n, 0);
     store64(w + DH_W_TEXT_LEN, n);
     store64(w + DH_W_CARET, n);
+    _dh_text_rev = _dh_text_rev + 1;
     return n;
 }
 
@@ -351,17 +478,55 @@ fn dh_text_set(w, s): i64 {
 # ⛔ WHAT IT DOES **NOT** CONSUME IS THE IMPORTANT HALF. Tab must keep cycling focus and Enter must
 # keep reaching the app's handler; a field that swallowed them would trap the operator inside it
 # with no keyboard way out. A single-line field has no use for either, so both fall through.
-fn dh_text_key(w, sym): i64 {
+fn dh_text_key(w, sym): i64 { return dh_text_key_mods(w, sym, 0); }
+
+# @public — the same with the modifiers held, a DhMod mask (0.13.1). Shift with a movement selects; Ctrl goes
+# and deletes by words, and Ctrl+A selects everything. Any other chord of Ctrl, Alt or Super is not text and
+# is not consumed.
+fn dh_text_key_mods(w, sym, mods): i64 {
     if (dh_text_editable(w) == 0) { return 0; }
-    if (sym == DH_KEY_BACKSPACE) { dh_text_backspace(w); return 1; }
-    if (sym == DH_KEY_DELETE)    { dh_text_delete(w); return 1; }
-    if (sym == DH_KEY_LEFT)      { dh_text_caret_move(w, 0 - 1); return 1; }
-    if (sym == DH_KEY_RIGHT)     { dh_text_caret_move(w, 1); return 1; }
-    if (sym == DH_KEY_HOME)      { dh_text_home(w); return 1; }
-    if (sym == DH_KEY_END)       { dh_text_end(w); return 1; }
+    var at = load64(w + DH_W_CARET);
+    var ctrl = 0;
+    if ((mods & DH_MOD_CTRL) != 0) { ctrl = 1; }
+    if (sym == DH_KEY_BACKSPACE) {
+        if (ctrl == 1) { if (dh_text_has_sel(w) == 0) { dh_text_select(w, dh_text_word_left(w, at), at); } }
+        dh_text_backspace(w);
+        return 1;
+    }
+    if (sym == DH_KEY_DELETE) {
+        if (ctrl == 1) { if (dh_text_has_sel(w) == 0) { dh_text_select(w, dh_text_word_right(w, at), at); } }
+        dh_text_delete(w);
+        return 1;
+    }
+    var to = 0 - 1;
+    var shift = mods & DH_MOD_SHIFT;
+    if (sym == DH_KEY_LEFT) {
+        to = dh_text__prev(load64(w + DH_W_TEXT), at);
+        if (ctrl == 1) { to = dh_text_word_left(w, at); }
+        # From a selection, a plain arrow goes to the end of it on that side.
+        else { if (shift == 0) { if (dh_text_has_sel(w) == 1) { to = dh_text_sel_from(w); } } }
+    }
+    if (sym == DH_KEY_RIGHT) {
+        to = dh_text__next(load64(w + DH_W_TEXT), at, load64(w + DH_W_TEXT_LEN));
+        if (ctrl == 1) { to = dh_text_word_right(w, at); }
+        else { if (shift == 0) { if (dh_text_has_sel(w) == 1) { to = dh_text_sel_to(w); } } }
+    }
+    if (sym == DH_KEY_HOME) { to = 0; }
+    if (sym == DH_KEY_END) { to = load64(w + DH_W_TEXT_LEN); }
+    if (to >= 0) {
+        if (shift == 0) { store64(w + DH_W_MARK, 0 - 1); }
+        else { if (load64(w + DH_W_MARK) < 0) { store64(w + DH_W_MARK, at); } }
+        store64(w + DH_W_CARET, to);
+        return 1;
+    }
     if (sym == DH_KEY_TAB)       { return 0; }    # focus movement — see the note above
     if (sym == DH_KEY_ENTER)     { return 0; }
     if (sym == DH_KEY_RETURN)    { return 0; }
+    if (ctrl == 1) {
+        if ((sym | 32) == 97) { dh_text_select_all(w); return 1; }
+        return 0;
+    }
+    if ((mods & (DH_MOD_ALT | DH_MOD_SUPER)) != 0) { return 0; }
     # ⚠ Everything else is text only if it is PRINTABLE. C0 controls (a stray 0x01 from a Ctrl
     # chord) would otherwise be inserted as literal bytes and render as garbage the operator cannot
     # see to delete. Named keys sit at 0x110000+ and are rejected by the same upper bound.
@@ -370,4 +535,56 @@ fn dh_text_key(w, sym): i64 {
     if (sym > 0x10FFFF) { return 0; }
     if (dh_text_insert(w, sym) > 0) { return 1; }
     return 0;                                     # buffer full — not consumed, so a caller can beep
+}
+
+# ============================================================================================
+# THE POINTER IN A FIELD (0.13.1)
+# ============================================================================================
+# A click has to land between the characters the operator sees, so it is placed by the geometry of the last
+# draw: that draw's face, the field's em, and how far the text was scrolled. All three are on the widget.
+
+# @public — the byte offset of the gap between characters nearest to `px`.
+fn dh_text_index_at(w, px): i64 {
+    if (dh_text_editable(w) == 0) { return 0; }
+    var font = load64(w + DH_W_DRAWN_FONT);
+    var em = dh_widget_em(w);
+    var buf = load64(w + DH_W_TEXT);
+    var len = load64(w + DH_W_TEXT_LEN);
+    var x = dh_widget_x(w) + dh_text_inset(font) - dh_widget_scroll_x(w);
+    var at = 0;
+    while (at < len) {
+        var next = dh_text__next(buf, at, len);
+        var wide = dh_text_width_n(font, buf + at, next - at, em);
+        if (px < x + wide / 2) { return at; }
+        x = x + wide;
+        at = next;
+    }
+    return len;
+}
+
+# A press in the field: the caret goes there, with Shift the selection does; a second one takes the word and a
+# third all of it.
+fn dh_text_press_at(w, px, clicks): i64 {
+    var at = dh_text_index_at(w, px);
+    if (clicks >= 3) { dh_text_select_all(w); return 1; }
+    if (clicks == 2) {
+        dh_text_select(w, dh_text_word_left(w, dh_text_word_right(w, at)), dh_text_word_right(w, at));
+        return 1;
+    }
+    if ((dh_mods_get() & DH_MOD_SHIFT) != 0) {
+        if (load64(w + DH_W_MARK) < 0) { store64(w + DH_W_MARK, load64(w + DH_W_CARET)); }
+        store64(w + DH_W_CARET, at);
+        return 1;
+    }
+    dh_text_select(w, at, at);
+    return 1;
+}
+
+# The pointer moved while the press is held. ⚠ Not after a double click, whose word would be lost to a hand
+# that is not quite still.
+fn dh_text_drag_to(w, px): i64 {
+    if (dh_click_count() != 1) { return 0; }
+    if (load64(w + DH_W_MARK) < 0) { return 0; }
+    store64(w + DH_W_CARET, dh_text_index_at(w, px));
+    return 1;
 }

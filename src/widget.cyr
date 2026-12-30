@@ -7,7 +7,7 @@
 # Layout (layout.cyr) walks the tree to assign bounds; event dispatch
 # (event.cyr) hit-tests it; the surface (surface.cyr) draws it.
 #
-# DhWidget struct layout (384 bytes, 48 u64 slots — see `DH_WIDGET_SIZE` below):
+# DhWidget struct layout (392 bytes, 49 u64 slots — see `DH_WIDGET_SIZE` below):
 # ⚠ THIS HEADER READ "144 bytes, 18 u64 slots" UNTIL 0.9.22 while the field list below it already
 # ran past +168. It contradicted itself and understated the record by 112 bytes, which is exactly
 # how a reader sizing a NEW field off the header picks an offset that collides with a live one.
@@ -186,6 +186,8 @@ enum DhWidgetField {
     DH_W_DRAWN_FONT   = 360;   # TEXTINPUT / COMBO: the face it was last drawn with, for a click to be placed by
     DH_W_ITEMS        = 368;   # COMBO: an array of cstring pointers the app owns, or 0
     DH_W_ITEM_COUNT   = 376;
+    # 0.15.0 — px at the left edge of a row or cell that stay free, for its mark (`dh_widget_set_indent`).
+    DH_W_INDENT       = 384;
 }
 # `DH_W_FONT`'s way to say "the system font", because 0 is taken by "inherit" and IS the system font to a draw.
 var DH_FONT_SYSTEM = -1;
@@ -199,8 +201,8 @@ var DH_FONT_SYSTEM = -1;
 # ⛔ This constant and the layout above must move together; the header comment has been stale before,
 # so re-derive it from the last field rather than trusting either. ⭐ `progress_test` pins the value
 # as a literal precisely so a change here has to be confirmed by a human — it has fired three times.
-# 384 at 0.13.1: seven fields, 56 B a widget.
-var DH_WIDGET_SIZE = 384;
+# 384 at 0.13.1: seven fields, 56 B a widget. 392 at 0.15.0: `DH_W_INDENT`.
+var DH_WIDGET_SIZE = 392;
 
 # ============================================================================================
 # ⭐⭐ MOTION — the app's half of "the compositor grants, apps override per widget"
@@ -262,6 +264,9 @@ enum DhWidgetFlag {
     DH_FLAG_SCROLLBAR   = 128;
     # 0.13.1 — a BOX that the wheel scrolls (`dh_scroll_by`). A LIST and a GRID need no flag for it.
     DH_FLAG_SCROLLS     = 256;
+    # 0.15.0 — the user put a mark on this row or cell, and it has a bar at its left edge. Paint only: the choice of
+    # a LIST or a GRID is another thing (`DH_W_SEL`), and one row can have both.
+    DH_FLAG_MARKED      = 512;
 }
 
 # Border sentinels. ⛔ TWO, NOT ONE — see the ⛔ at `DH_W_BORDER`.
@@ -446,6 +451,7 @@ fn dh_widget_new(kind): i64 {
     store64(wgt + DH_W_DRAWN_FONT, 0);
     store64(wgt + DH_W_ITEMS, 0);
     store64(wgt + DH_W_ITEM_COUNT, 0);
+    store64(wgt + DH_W_INDENT, 0);
     return wgt;
 }
 
@@ -695,6 +701,25 @@ fn dh_widget_set_scrim(wgt, on): i64 { return dh_widget_set_flag(wgt, DH_FLAG_SC
 fn dh_widget_set_elide(wgt, on): i64     { return dh_widget_set_flag(wgt, DH_FLAG_ELIDE, on); }
 fn dh_widget_set_scrollbar(wgt, on): i64 { return dh_widget_set_flag(wgt, DH_FLAG_SCROLLBAR, on); }
 fn dh_widget_set_scrolls(wgt, on): i64   { return dh_widget_set_flag(wgt, DH_FLAG_SCROLLS, on); }
+
+# @public — put a mark on a row or a cell, or take it away (0.15.0): a bar at its left edge, in the ink of its text.
+# ⚠ GIVE THE ROWS AN INDENT OF 3, marked or not. The bar then stands beside the highlight of the chosen row. Without one
+# it stands in it, where a dark bar on the accent, beside a dark panel, only looks like a narrower highlight.
+fn dh_widget_set_marked(wgt, on): i64 { return dh_widget_set_flag(wgt, DH_FLAG_MARKED, on); }
+fn dh_widget_marked(wgt): i64 {
+    if (wgt == 0) { return 0; }
+    return (dh_widget_flags(wgt) & DH_FLAG_MARKED) != 0;
+}
+
+# @public — keep `px` free at the left edge of a LABEL or of a BOX (a table's row is one). What it says begins after
+# them, and so does the highlight when it is chosen; a press on them is still a press on the row.
+fn dh_widget_set_indent(wgt, px): i64 {
+    if (wgt == 0) { return DHANCHA_ERR_BAD_WIDGET; }
+    if (px < 0) { return DHANCHA_ERR_BAD_ARG; }
+    store64(wgt + DH_W_INDENT, px);
+    return DHANCHA_OK;
+}
+fn dh_widget_indent(wgt): i64 { if (wgt == 0) { return 0; } return load64(wgt + DH_W_INDENT); }
 
 # @public — where a widget's own text sits: ALIGN_START (the default), ALIGN_CENTER or ALIGN_END (0.13.1).
 fn dh_widget_set_text_align(wgt, align): i64 {

@@ -1,0 +1,339 @@
+# programs/accent_test.cyr — RUN test: the accent is where the keys go, and nowhere else (0.15.0).
+#
+# One window with a list, a grid, two fields, a button, a box to choose from and a bar. In each of the four themes, for
+# each thing that can have the keys: all of the accent is inside that one. With the keyboard in another window there is
+# none at all. And the bar of a marked row, on every ground a row can have.
+# Exit code = failed checks.
+
+include "src/lib.cyr"
+
+var g_fails = 0;
+var g_checks = 0;
+
+fn say(s): i64 { return print(s, strlen(s)); }
+
+fn check(got, want, what): i64 {
+    g_checks = g_checks + 1;
+    if (got == want) { return 0; }
+    g_fails = g_fails + 1;
+    say("  accent_test: ");
+    say(rupa_theme_name(rupa_theme_active()));
+    say(": ");
+    say(what);
+    say(": got ");
+    fmt_int(got);
+    say(" want ");
+    fmt_int(want);
+    say("\n");
+    return 1;
+}
+
+var W = 400;
+var H = 300;
+
+# Pixels of `color` in [x0, x1) x [y0, y1).
+fn count(sds, x0, y0, x1, y1, color): i64 {
+    var n = 0;
+    var y = y0;
+    while (y < y1) {
+        var x = x0;
+        while (x < x1) { if (sd_surface_pixel_at(sds, x, y) == color) { n = n + 1; } x = x + 1; }
+        y = y + 1;
+    }
+    return n;
+}
+
+# The same inside a widget's box.
+fn in_box(sds, w, color): i64 {
+    var x = dh_widget_x(w);
+    var y = dh_widget_y(w);
+    return count(sds, x, y, x + dh_widget_w(w), y + dh_widget_h(w), color);
+}
+
+fn label(text): i64 {
+    var l = dh_widget_new(LABEL);
+    dh_widget_set_text(l, text);
+    return l;
+}
+
+fn put(root, w, x, y, wide, high): i64 {
+    dh_widget_set_pref(w, wide, high);
+    dh_widget_set_offset(w, x, y);
+    dh_widget_add_child(root, w);
+    return w;
+}
+
+var g_surf = 0;
+var g_list = 0;
+var g_grid = 0;
+var g_field = 0;
+var g_picked = 0;
+var g_bar = 0;
+var g_button = 0;
+var g_box = 0;
+
+fn build(): i64 {
+    g_surf = dh_surface_new(W, H);
+    var root = dh_widget_new(WINDOW);
+    dh_widget_set_layout(root, NONE);
+    dh_widget_set_bg(root, dh_theme_bg());
+    g_list = put(root, dh_list_new(20), 0, 0, 100, 80);
+    var i = 0;
+    while (i < 4) { dh_list_add(g_list, label("MMMM")); i = i + 1; }
+    dh_list_select(g_list, 1);
+    g_grid = put(root, dh_grid_new(60, 20, 4), 120, 0, 200, 80);
+    i = 0;
+    while (i < 5) { dh_grid_add(g_grid, label("MMMM")); i = i + 1; }
+    dh_grid_select(g_grid, 4);
+    g_field = put(root, dh_text_new(32), 0, 100, 100, 20);
+    dh_text_set(g_field, "MMMM");
+    # One with a part of its text selected
+    g_picked = put(root, dh_text_new(32), 120, 100, 100, 20);
+    dh_text_set(g_picked, "MMMM");
+    dh_text_select(g_picked, 1, 3);
+    g_bar = put(root, dh_progress_new(8), 0, 140, 100, 8);
+    dh_progress_set(g_bar, 1, 2);
+    g_button = put(root, dh_widget_new(BUTTON), 0, 160, 100, 20);
+    dh_widget_set_text(g_button, "MMMM");
+    g_box = put(root, dh_combo_new(0, 0), 120, 160, 100, 20);
+    dh_surface_set_root(g_surf, root);
+    dh_layout_apply(root, W, H);
+    return root;
+}
+
+# With the keys on `w`: accent there, and no pixel of it outside.
+fn only(w, what): i64 {
+    dh_focus_set(w);
+    var sds = dh_surface_render(g_surf, 0);
+    var all = count(sds, 0, 0, W, H, dh_theme_accent());
+    check(all > 0, 1, what);
+    check(in_box(sds, w, dh_theme_accent()), all, what);
+    # ⛔ The same widget in a window whose keyboard went to another: nothing.
+    dh_window_focus_set(0);
+    sds = dh_surface_render(g_surf, 0);
+    check(count(sds, 0, 0, W, H, dh_theme_accent()), 0, "in a window without the keys");
+    dh_window_focus_set(1);
+    return 0;
+}
+
+fn t_where(): i64 {
+    var root = build();
+    dh_focus_set(0);
+    var sds = dh_surface_render(g_surf, 0);
+    check(count(sds, 0, 0, W, H, dh_theme_accent()), 0, "nothing has the keys");
+    check(in_box(sds, g_bar, dh_theme_mute()), 400, "half a bar, in the quiet ink");
+    only(g_list, "the list");
+    only(g_grid, "the grid");
+    only(g_field, "the field");
+    only(g_picked, "the field with a selection");
+    # The chosen row and cell without the keys stay to be seen.
+    dh_focus_set(g_field);
+    sds = dh_surface_render(g_surf, 0);
+    check(in_box(sds, dh_list_row_at(g_list, 1), dh_theme_line()) > 1000, 1, "the list's row, muted");
+    check(in_box(sds, dh_grid_cell_at(g_grid, 4), dh_theme_line()) > 600, 1, "the grid's cell, muted");
+    check(in_box(sds, g_picked, dh_theme_line()) > 100, 1, "the selected text, muted");
+    # In a window without the keys the text still stands on it in the ordinary ink.
+    dh_window_focus_set(0);
+    dh_focus_set(g_grid);
+    sds = dh_surface_render(g_surf, 0);
+    check(in_box(sds, dh_grid_cell_at(g_grid, 4), dh_theme_ink()) > 40, 1, "the cell's text without the keys");
+    dh_window_focus_set(1);
+    return 0;
+}
+
+# ⛔ The text of the chosen cell: 1.27:1 on MUDRA dark through 0.14.0, where only a list's row had the ink for it.
+fn t_grid_text(): i64 {
+    build();
+    dh_focus_set(g_grid);
+    var sds = dh_surface_render(g_surf, 0);
+    var cell = dh_grid_cell_at(g_grid, 4);
+    var other = dh_grid_cell_at(g_grid, 0);
+    check(in_box(sds, cell, dh_theme_on_accent()) > 40, 1, "the chosen cell's text is read on the accent");
+    check(in_box(sds, other, dh_theme_ink()) > 40, 1, "another cell's is in the ink");
+    # MUDRA light has one colour for both.
+    if (dh_theme_ink() != dh_theme_on_accent()) {
+        check(in_box(sds, cell, dh_theme_ink()), 0, "and none of it is in the ink");
+    }
+    # A colour of the cell's own gives way to it, as in a list.
+    dh_widget_set_fg(cell, dh_theme_mute());
+    sds = dh_surface_render(g_surf, 0);
+    check(in_box(sds, cell, dh_theme_mute()), 0, "whatever ink the cell asked for");
+    return 0;
+}
+
+# A row's bar: how many of its two columns' pixels are `color`.
+fn bar_of(sds, row, color): i64 {
+    var x = dh_widget_x(row);
+    var y = dh_widget_y(row);
+    return count(sds, x, y, x + 2, y + dh_widget_h(row), color);
+}
+
+fn on_canvas(w, sds, x, y, wide, high): i64 {
+    return dh_fill_rect_clip(sds, x, y, wide, high, 0x123456, x, y, wide, high);
+}
+
+fn t_marks(): i64 {
+    build();
+    var plain = dh_list_row_at(g_list, 0);
+    var chosen = dh_list_row_at(g_list, 1);
+    dh_focus_set(g_list);
+    var sds = dh_surface_render(g_surf, 0);
+    var text = in_box(sds, plain, dh_theme_ink());
+    check(dh_widget_marked(plain), 0, "no mark");
+    check(bar_of(sds, plain, dh_theme_ink()), 0, "no bar");
+    dh_widget_set_marked(plain, 1);
+    dh_widget_set_marked(chosen, 1);
+    check(dh_widget_marked(plain), 1, "a mark");
+    sds = dh_surface_render(g_surf, 0);
+    check(bar_of(sds, plain, dh_theme_ink()), 40, "the bar, of the row's height");
+    check(in_box(sds, plain, dh_theme_ink()), text + 40, "and the text is where it was");
+    check(count(sds, 2, 0, 3, 20, dh_theme_ink()), 0, "with a gap between them");
+    # ⛔ In the ink that is read on the accent, or the bar of the row under the cursor is not seen.
+    check(bar_of(sds, chosen, dh_theme_on_accent()), 40, "the bar on the accent");
+    dh_window_focus_set(0);
+    sds = dh_surface_render(g_surf, 0);
+    check(bar_of(sds, chosen, dh_theme_ink()), 40, "the bar on the muted row");
+    dh_window_focus_set(1);
+    # A cell's picture does not cover it, and what is scrolled out has none.
+    var cell = dh_widget_new(BOX);
+    dh_widget_set_layout(cell, BOX_V);
+    var pic = dh_canvas_new(&on_canvas, 0);
+    dh_widget_set_pref(pic, 60, 20);
+    dh_widget_add_child(cell, pic);
+    dh_grid_add(g_grid, cell);
+    dh_widget_set_marked(cell, 1);
+    dh_layout_apply(dh_surface_root(g_surf), W, H);
+    sds = dh_surface_render(g_surf, 0);
+    check(in_box(sds, cell, 0x123456), 58 * 20, "the picture");
+    check(bar_of(sds, cell, dh_theme_ink()), 40, "and the bar over it");
+    dh_widget_set_pref(g_list, 100, 30);
+    dh_widget_set_offset(g_list, 0, 200);
+    dh_widget_set_marked(chosen, 0);
+    dh_layout_apply(dh_surface_root(g_surf), W, H);
+    dh_list_scroll_to(g_list, 10);
+    dh_layout_apply(dh_surface_root(g_surf), W, H);
+    sds = dh_surface_render(g_surf, 0);
+    check(count(sds, 0, 200, 2, 230, dh_theme_ink()), 20, "half a row's bar");
+    check(count(sds, 0, 182, 2, 200, dh_theme_ink()), 0, "and none above the list");
+    dh_widget_set_marked(plain, 0);
+    check(dh_widget_marked(plain), 0, "taken away");
+    check(dh_widget_marked(0), 0, "no widget, no mark");
+    return 0;
+}
+
+# With an indent the bar stands beside the highlight, always in the ordinary ink, and the text is moved, not cut.
+fn t_indent(): i64 {
+    build();
+    var ink = dh_theme_ink();
+    dh_focus_set(g_list);
+    var sds = dh_surface_render(g_surf, 0);
+    var row = dh_list_row_at(g_list, 1);
+    var other = in_box(sds, dh_list_row_at(g_list, 0), ink);
+    var i = 0;
+    while (i < 4) { dh_widget_set_indent(dh_list_row_at(g_list, i), 3); i = i + 1; }
+    dh_widget_set_marked(row, 1);
+    dh_widget_set_marked(dh_list_row_at(g_list, 0), 1);
+    dh_layout_apply(dh_surface_root(g_surf), W, H);
+    sds = dh_surface_render(g_surf, 0);
+    check(bar_of(sds, row, ink), 40, "the bar beside the accent");
+    check(count(sds, 0, 20, 3, 40, dh_theme_accent()), 0, "which begins after the indent");
+    check(count(sds, 3, 20, 4, 40, dh_theme_accent()), 20, "at once");
+    check(count(sds, 99, 20, 100, 40, dh_theme_accent()), 20, "and goes to the row's end");
+    check(in_box(sds, dh_list_row_at(g_list, 0), ink), other + 40, "no letter is lost");
+    check(count(sds, 3, 0, 6, 20, ink), 0, "the text begins 3 px after the indent");
+    check(count(sds, 6, 0, 7, 20, ink) > 0, 1, "and there");
+    check(dh_list_index_at(g_list, 0, 25), 1, "a press on the bar is one on the row");
+    # In a list with a margin the highlight still ends where the row does.
+    dh_widget_set_padding(g_list, 5);
+    dh_layout_apply(dh_surface_root(g_surf), W, H);
+    sds = dh_surface_render(g_surf, 0);
+    check(in_box(sds, g_list, dh_theme_accent()), in_box(sds, row, dh_theme_accent()), "and not in the margin");
+    # A row of cells: they share what is left.
+    var spec = dh_cols_new(2);
+    dh_cols_set_width(spec, 1, 30);
+    var r = dh_table_row(spec);
+    dh_table_cell(r, spec, 0, "MM");
+    dh_table_cell(r, spec, 1, "MM");
+    dh_widget_set_indent(r, 3);
+    dh_layout_apply(r, 100, 20);
+    var c0 = dh_widget_first_child(r);
+    check(dh_widget_x(c0), 3, "the first cell");
+    check(dh_widget_w(c0), 67, "is narrower");
+    check(dh_widget_x(dh_widget_next_sibling(c0)), 70, "and the second is where it was");
+    # A cell of a grid
+    var cell = dh_grid_cell_at(g_grid, 4);
+    dh_widget_set_indent(cell, 3);
+    dh_widget_set_marked(cell, 1);
+    dh_focus_set(g_grid);
+    sds = dh_surface_render(g_surf, 0);
+    check(bar_of(sds, cell, ink), 40, "the bar beside a cell");
+    var cx = dh_widget_x(cell);
+    var cy = dh_widget_y(cell);
+    check(count(sds, cx, cy, cx + 3, cy + 20, dh_theme_accent()), 0, "and not on it");
+    check(in_box(sds, cell, dh_theme_accent()) > 600, 1, "which has the accent");
+    check(dh_widget_set_indent(cell, 0 - 1) == DHANCHA_OK, 0, "no indent below 0");
+    check(dh_widget_indent(cell), 3, "changes nothing");
+    var box = dh_widget_new(BOX);
+    dh_widget_set_layout(box, BOX_H);
+    var part = dh_widget_new(BOX);
+    dh_widget_set_pref(part, 20, 10);
+    dh_widget_add_child(box, part);
+    dh_widget_set_indent(box, 3);
+    check(dh_measure_w(box), 23, "it is measured too");
+    return 0;
+}
+
+# The desktop's own message says where the keyboard is.
+fn t_event(): i64 {
+    var root = build();
+    dh_reset_input();
+    var ev = dh_event_new(FOCUS);
+    dh_event_set_payload(ev, 0, 0);
+    dh_dispatch(root, ev);
+    check(dh_window_focused(), 0, "it went");
+    dh_focus_set(g_list);
+    check(dh_focus_within(g_list), 1, "the list keeps the focus");
+    check(dh_has_keys(g_list), 0, "and has no keys");
+    dh_reset_input();
+    check(dh_window_focused(), 0, "another tree does not bring it back");
+    ev = dh_event_new(FOCUS);
+    dh_event_set_payload(ev, 1, 0);
+    dh_dispatch(root, ev);
+    check(dh_window_focused(), 1, "it came");
+    dh_focus_set(g_list);
+    check(dh_has_keys(g_list), 1, "and the list has them");
+    return 0;
+}
+
+fn main(): i64 {
+    alloc_init();
+    check(dh_window_focused(), 1, "until somebody says otherwise");
+    var i = 0;
+    while (i < 4) {
+        if (i == 0) { rupa_theme_set_active_name("mudra-dark"); }
+        if (i == 1) { rupa_theme_set_active_name("mudra-light"); }
+        if (i == 2) { rupa_theme_set_active_name("shanta-dark"); }
+        if (i == 3) { rupa_theme_set_active_name("shanta-light"); }
+        t_where();
+        t_grid_text();
+        t_marks();
+        t_indent();
+        i = i + 1;
+    }
+    t_event();
+    say("accent_test: ");
+    fmt_int(g_checks);
+    say(" checks, ");
+    fmt_int(g_fails);
+    say(" failed\n");
+    return g_fails;
+}
+
+fn _entry(): i64 {
+    var r = main();
+    # A count of 256 would leave as 0.
+    if (r > 255) { r = 255; }
+    syscall(SYS_EXIT, r);
+    return 0;
+}
+_entry();

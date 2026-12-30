@@ -592,7 +592,7 @@ fn main(): i64 {
     var fld = dh_text_new(32);
     dh_widget_set_bounds(fld, 30, 10, 180, 20);
     dh_focus_set(fld);
-    var gink = dh_theme_ink();
+    var gink = dh_theme_accent();                # the caret's own colour
     check(gink != g_bg, 1);
     # Under the face: "ÄB" with the caret after Ä (byte 2) sits exactly where "AB"'s caret after A
     # (byte 1) does — the caret sums A's advance for Ä, as the draw spent it.

@@ -5,6 +5,36 @@ All notable changes to dhancha are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.15.0] - 2026-12-29 — the accent is where the keys go
+
+The desktop's rule (aethersafha, 2026-12-26): the accent marks where the keys go, and nothing else.
+
+### Changed — what looks different
+
+- **The text of a GRID's chosen cell can be read.** It is in `dh_theme_on_accent`, as a LIST's row has been since 0.9.20. It
+  was in the ordinary ink, 1.27:1 on MUDRA dark.
+- **In a window without the keyboard there is no accent.** The chosen row or cell and selected text have the muted ground
+  they have in a list without the focus, and a field shows no caret. `dh_dispatch` learns it from the FOCUS event. An app with
+  a loop of its own calls `dh_window_focus_set`; one that does neither looks as before.
+- **The caret is in the accent.** It was in the ink of the text.
+- **A PROGRESS bar is filled with `mute`.** It was the accent, and a bar has no keys.
+
+### Added
+
+- `dh_window_focus_set`, `dh_window_focused`, and `dh_has_keys(w)`: `w` has the focus and the window has the keyboard. An app
+  that colours something for the keys asks this and not `dh_focus_within`.
+- **A mark on a row or a cell**, `dh_widget_set_marked`: a bar of 2 px at its left edge, for what the user picked out, which is
+  not the row the cursor is on.
+- `dh_widget_set_indent`: px at the left edge of a LABEL or a BOX that stay free. Text, cells and the highlight begin after
+  them, and a press on them is one on the row. With 3, a mark stands beside the highlight and is seen on every row.
+
+### Worth knowing
+
+- ⚠ A widget is 392 B, from 384. A frame arena of a fixed size needs that much more room.
+- rupa moves 0.2.2 → 0.2.3, whose colours clear 4.5:1 for text, and setu 0.10.0 → 0.11.0, of which dhancha uses nothing new.
+- `programs/accent_test.cyr` is new, 222 checks: in each of the four themes, for each thing that can have the keys, no pixel of
+  the accent is outside it. 21 faults put in on purpose each make it fail.
+
 ## [0.14.0] - 2026-12-28 — copy, cut and paste in a text field
 
 A TEXTINPUT takes Ctrl+C, X and V, for an app that says where they go. An app that does not is not changed: the keys

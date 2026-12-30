@@ -56,11 +56,11 @@ fn main(): i64 {
     # ⚠ 264 -> 288 at 0.9.23 (DH_W_OFF_X / _OFF_Y / _BORDER), 288 -> 296 at 0.9.24 (DH_W_KEY),
     # 296 -> 312 at 0.9.25 (DH_W_CELL_W / _CELL_H), 312 -> 320 at 0.9.26 (DH_W_SCROLL_X),
     # 320 -> 328 at 0.12.0 (DH_W_LAST_CHILD), 328 -> 384 at 0.13.1 (DH_W_MARK / _HINT / _EM / _FONT /
-    # _DRAWN_FONT / _ITEMS / _ITEM_COUNT).
-    # **This pin has now FIRED at all six**, which is the whole reason it is a literal — it forces
-    # a human to confirm the growth was meant rather than letting a struct quietly widen. Six for
-    # six on a check that costs one line.
-    check(DH_WIDGET_SIZE, 384);
+    # _DRAWN_FONT / _ITEMS / _ITEM_COUNT), 384 -> 392 at 0.15.0 (DH_W_INDENT).
+    # **This pin has now FIRED at all seven**, which is the whole reason it is a literal — it forces
+    # a human to confirm the growth was meant rather than letting a struct quietly widen. Seven for
+    # seven on a check that costs one line.
+    check(DH_WIDGET_SIZE, 392);
 
     # ---- B: a fresh bar is INDETERMINATE, not 0 % -----------------------------------------------
     # ⛔ 0 is a VALID fill. A bar that boots claiming a real 0 % is lying about having been told.
@@ -107,16 +107,19 @@ fn main(): i64 {
     check(dh_widget_w(bg2), 100);                     # ...and the cross axis stretches
 
     # ---- E: THE FILL BOUNDARY — the headline check ------------------------------------------------
-    # ⚠ GUARD THE GUARD FIRST. On a palette where accent and line collided, every count below would
+    # ⚠ GUARD THE GUARD FIRST. On a palette where mute and line collided, every count below would
     # pass vacuously.
-    check(dh_theme_accent() == dh_theme_line(), 0);
-    check(dh_theme_accent() == dh_theme_held(), 0);
+    check(dh_theme_mute() == dh_theme_line(), 0);
+    check(dh_theme_mute() == dh_theme_held(), 0);
+    check(dh_theme_mute() == dh_theme_accent(), 0);
     var e = dh_progress_new(8);
     dh_progress_set(e, 25, 100);
     var es = draw_bar(e, 100, 8);
-    check(count_col(es, 0, 0, 25, 8, dh_theme_accent()), 200);    # 25 x 8, exactly
-    check(count_col(es, 25, 0, 100, 8, dh_theme_accent()), 0);    # ⛔ THE CONTROL — nothing past the edge
+    check(count_col(es, 0, 0, 25, 8, dh_theme_mute()), 200);    # 25 x 8, exactly
+    check(count_col(es, 25, 0, 100, 8, dh_theme_mute()), 0);    # ⛔ THE CONTROL — nothing past the edge
     check(count_col(es, 25, 0, 100, 8, dh_theme_line()), 600);    # 75 x 8, exactly
+    # A bar has no keys, so the accent is not in it (0.15.0).
+    check(count_col(es, 0, 0, 100, 8, dh_theme_accent()), 0);
 
     # ---- F: 0 % and 100 % as a MATCHED PAIR ------------------------------------------------------
     # ⛔ This is what proves the width TRACKS THE VALUE rather than being a constant that happens to
@@ -124,12 +127,12 @@ fn main(): i64 {
     var z = dh_progress_new(8);
     dh_progress_set(z, 0, 100);
     var zs = draw_bar(z, 100, 8);
-    check(count_col(zs, 0, 0, 100, 8, dh_theme_accent()), 0);     # not one accent pixel
+    check(count_col(zs, 0, 0, 100, 8, dh_theme_mute()), 0);     # not one pixel of the fill
     check(count_col(zs, 0, 0, 100, 8, dh_theme_line()), 800);     # all track
     var f = dh_progress_new(8);
     dh_progress_set(f, 100, 100);
     var fs = draw_bar(f, 100, 8);
-    check(count_col(fs, 0, 0, 100, 8, dh_theme_accent()), 800);   # all fill
+    check(count_col(fs, 0, 0, 100, 8, dh_theme_mute()), 800);   # all fill
     # ⚠ AND NO TRACK PIXEL SURVIVES AT THE RIGHT EDGE. `w * 1000 / 1000` is exactly `w`; an
     # off-by-one here is what would make "done" and "nearly done" the same picture.
     check(count_col(fs, 0, 0, 100, 8, dh_theme_line()), 0);
@@ -140,7 +143,7 @@ fn main(): i64 {
     dh_progress_set(i2, 0, 0);
     var is2 = draw_bar(i2, 100, 8);
     check(count_col(is2, 0, 0, 100, 8, dh_theme_held()), 800);
-    check(count_col(is2, 0, 0, 100, 8, dh_theme_accent()), 0);
+    check(count_col(is2, 0, 0, 100, 8, dh_theme_mute()), 0);
     check(count_col(is2, 0, 0, 100, 8, dh_theme_line()), 0);
     # ⚠ The mirror control: a DETERMINATE bar paints no `held` at all.
     check(count_col(es, 0, 0, 100, 8, dh_theme_held()), 0);
@@ -156,7 +159,7 @@ fn main(): i64 {
     dh_layout_apply(croot, 100, 8);
     var cs = sd_surface_new(100, 8);
     dh_draw_widget(cs, croot, 0, 0, 0, 25, 8);        # clip to the left 25 px
-    check(count_col(cs, 0, 0, 100, 8, dh_theme_accent()), 200);   # 25 x 8, not 50 x 8
+    check(count_col(cs, 0, 0, 100, 8, dh_theme_mute()), 200);   # 25 x 8, not 50 x 8
 
     # ---- I: the bar FOLLOWS THE THEME ------------------------------------------------------------
     # ⛔ THE 0.9.20 SCAR, MADE A GATE. A hardcoded colour lifted from a mockup passes every check
@@ -165,13 +168,13 @@ fn main(): i64 {
     var l2 = dh_progress_new(8);
     dh_progress_set(l2, 50, 100);
     var ls = draw_bar(l2, 100, 8);
-    check(count_col(ls, 0, 0, 50, 8, dh_theme_accent()), 400);    # the LIGHT theme's accent
+    check(count_col(ls, 0, 0, 50, 8, dh_theme_mute()), 400);    # the LIGHT theme's mute
     check(count_col(ls, 50, 0, 100, 8, dh_theme_line()), 400);
     rupa_theme_set_active_name("mudra-dark");
     # ⚠ And the two palettes really are different, or the check above proves nothing.
-    var darkacc = dh_theme_accent();
+    var darkfill = dh_theme_mute();
     rupa_theme_set_active_name("shanta-light");
-    check(darkacc == dh_theme_accent(), 0);
+    check(darkfill == dh_theme_mute(), 0);
     rupa_theme_set_active_name("mudra-dark");
 
     # ---- J: a bar takes no focus -----------------------------------------------------------------

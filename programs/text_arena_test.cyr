@@ -654,7 +654,7 @@ fn main(): i64 {
     # `font != 0`: `x + 2 + Σ dh_text_advance` at the label's em, over the characters before the caret,
     # on the em's rows. This field is 20 px tall, so the em is 16, centred: rows y + 2 .. y + 17, and
     # this face advances 10 / 16 / 4 for 'A' / 'B' / space.
-    # The caret is the ONE column of 16 exact-ink rows: the 'B' box is 0.7 em (11 px), 'A' about 1 px.
+    # The caret is the ONE column of 16 rows in the accent, which no glyph has.
     var fld = dh_text_new(32);
     check(dh_widget_kind(fld), TEXTINPUT);
     dh_widget_set_bounds(fld, 30, 20, 160, 20);
@@ -662,19 +662,20 @@ fn main(): i64 {
     check(dh_focus_get(), fld);
     var s_car = sd_surface_new(200, 60);
     var gink = dh_theme_ink();
-    check(gink != bg, 1);
+    var gcar = dh_theme_accent();
+    check(gcar != bg, 1);
     var abab = "AB AB";
     check(dh_text_set(fld, abab), 5);           # caret at the end: byte 5
     check(dh_text_caret(fld), 5);
     sd_clear(s_car, bg);
     dh_draw_widget(s_car, fld, font, 0, 0, 200, 60);
-    var gcol = ta_find_col(s_car, 0, 200, 20, 20, gink, 16);
+    var gcol = ta_find_col(s_car, 0, 200, 20, 20, gcar, 16);
     check(gcol, 30 + 2 + ta_adv_sum(font, abab, 5, 16));
     check(gcol, 88);                            # the literal: x 30 + 2 + (10 + 16 + 4 + 10 + 16)
-    check(sd_surface_pixel_at(s_car, gcol, 21) != gink, 1);    # above the em
-    check(sd_surface_pixel_at(s_car, gcol, 22), gink);         # the em's first row
-    check(sd_surface_pixel_at(s_car, gcol, 37), gink);         # its last
-    check(sd_surface_pixel_at(s_car, gcol, 38) != gink, 1);    # below the em
+    check(sd_surface_pixel_at(s_car, gcol, 21) != gcar, 1);    # above the em
+    check(sd_surface_pixel_at(s_car, gcol, 22), gcar);         # the em's first row
+    check(sd_surface_pixel_at(s_car, gcol, 37), gcar);         # its last
+    check(sd_surface_pixel_at(s_car, gcol, 38) != gcar, 1);    # below the em
     say("G: caret column, 'AB AB' at byte 5, h 20, face: ", gcol);
     # The second 'B' cell starts at x + 42 and its box ends 0.9 em in: the last solid ink column is
     # x + 55, and the caret stands clear of it. Under the bitmap geometry it would sit inside the glyph.
@@ -686,18 +687,18 @@ fn main(): i64 {
     dh_text_home(fld);
     sd_clear(s_car, bg);
     dh_draw_widget(s_car, fld, font, 0, 0, 200, 60);
-    check(ta_find_col(s_car, 0, 200, 20, 20, gink, 16), 32);
+    check(ta_find_col(s_car, 0, 200, 20, 20, gcar, 16), 32);
     # a longer text, caret at its end (byte 8) and then moved back to byte 5 — mid-text, same x.
     var ababab = "AB AB AB";
     check(dh_text_set(fld, ababab), 8);
     sd_clear(s_car, bg);
     dh_draw_widget(s_car, fld, font, 0, 0, 200, 60);
-    check(ta_find_col(s_car, 0, 200, 20, 20, gink, 16), 30 + 2 + ta_adv_sum(font, ababab, 8, 16));
+    check(ta_find_col(s_car, 0, 200, 20, 20, gcar, 16), 30 + 2 + ta_adv_sum(font, ababab, 8, 16));
     check(30 + 2 + ta_adv_sum(font, ababab, 8, 16), 118);
     check(dh_text_caret_move(fld, 0 - 3), 5);
     sd_clear(s_car, bg);
     dh_draw_widget(s_car, fld, font, 0, 0, 200, 60);
-    check(ta_find_col(s_car, 0, 200, 20, 20, gink, 16), 88);
+    check(ta_find_col(s_car, 0, 200, 20, 20, gcar, 16), 88);
     # ⭐ CHARACTERS, NOT BYTES. 'AB' + the 2-byte sequence C3 84 is THREE characters, and the draw, the
     # caret and `dh_text_char_index` agree on that: U+00C4 is one glyph — `.notdef` in this face, 4 px.
     # `ta_adv_sum` is the byte-wise sum, here as the measure of what a byte walk would have spent.
@@ -709,7 +710,7 @@ fn main(): i64 {
     check(dh_text_advance(font, 0xC4, 16), 4);   # the character: one `.notdef`
     sd_clear(s_car, bg);
     dh_draw_widget(s_car, fld, font, 0, 0, 200, 60);
-    var ucol = ta_find_col(s_car, 0, 200, 20, 20, gink, 16);
+    var ucol = ta_find_col(s_car, 0, 200, 20, 20, gcar, 16);
     check(ucol, 30 + 2 + 10 + 16 + 4);
     check(ucol, 62);                             # a byte walk: 66
     say("G: caret column after 'AB' + C3 84 (4 bytes, 3 characters): ", ucol);
@@ -718,16 +719,16 @@ fn main(): i64 {
     check(dh_text_set(fld, abab), 5);
     sd_clear(s_car, bg);
     dh_draw_widget(s_car, fld, 0, 0, 0, 200, 60);
-    var bcol = ta_find_col(s_car, 0, 200, 20, 20, gink, 16);
+    var bcol = ta_find_col(s_car, 0, 200, 20, 20, gcar, 16);
     check(bcol, 78);
-    check(sd_surface_pixel_at(s_car, bcol, 21) != gink, 1);
-    check(sd_surface_pixel_at(s_car, bcol, 22), gink);
-    check(sd_surface_pixel_at(s_car, bcol, 37), gink);
-    check(sd_surface_pixel_at(s_car, bcol, 38) != gink, 1);
+    check(sd_surface_pixel_at(s_car, bcol, 21) != gcar, 1);
+    check(sd_surface_pixel_at(s_car, bcol, 22), gcar);
+    check(sd_surface_pixel_at(s_car, bcol, 37), gcar);
+    check(sd_surface_pixel_at(s_car, bcol, 38) != gcar, 1);
     dh_text_home(fld);
     sd_clear(s_car, bg);
     dh_draw_widget(s_car, fld, 0, 0, 0, 200, 60);
-    check(ta_find_col(s_car, 0, 200, 20, 20, gink, 16), 33);
+    check(ta_find_col(s_car, 0, 200, 20, 20, gcar, 16), 33);
     say("G: caret column, 'AB AB' at byte 5, font 0 (bitmap, unchanged): ", bcol);
 
     # ── H) A LABEL DRAWS AT THE EM IT WAS MEASURED AT (0.12.0) ──────
@@ -756,22 +757,22 @@ fn main(): i64 {
     check(dh_text_set(hf, "BB"), 2);
     sd_clear(hs, bg);
     dh_draw_widget(hs, hf, font, 0, 0, 200, 60);
-    var hc = ta_find_col(hs, 0, 200, 10, 26, gink, 16);
+    var hc = ta_find_col(hs, 0, 200, 10, 26, gcar, 16);
     check(hc, 10 + 2 + hw);
-    check(sd_surface_pixel_at(hs, hc, 14) != gink, 1);
-    check(sd_surface_pixel_at(hs, hc, 15), gink);
-    check(sd_surface_pixel_at(hs, hc, 30), gink);
-    check(sd_surface_pixel_at(hs, hc, 31) != gink, 1);
+    check(sd_surface_pixel_at(hs, hc, 14) != gcar, 1);
+    check(sd_surface_pixel_at(hs, hc, 15), gcar);
+    check(sd_surface_pixel_at(hs, hc, 30), gcar);
+    check(sd_surface_pixel_at(hs, hc, 31) != gcar, 1);
     # ⚠ A BOX SHORTER THAN THE EM: the em is the box, and the caret stays off its border rows.
     dh_widget_set_bounds(hf, 10, 10, 100, 12);
     sd_clear(hs, bg);
     dh_draw_widget(hs, hf, font, 0, 0, 200, 60);
-    var hc2 = ta_find_col(hs, 0, 200, 10, 12, gink, 10);
+    var hc2 = ta_find_col(hs, 0, 200, 10, 12, gcar, 10);
     check(hc2, 10 + 2 + dh_text_advance(font, 0x42, 12) * 2);
-    check(sd_surface_pixel_at(hs, hc2, 10) != gink, 1);
-    check(sd_surface_pixel_at(hs, hc2, 11), gink);
-    check(sd_surface_pixel_at(hs, hc2, 20), gink);
-    check(sd_surface_pixel_at(hs, hc2, 21) != gink, 1);
+    check(sd_surface_pixel_at(hs, hc2, 10) != gcar, 1);
+    check(sd_surface_pixel_at(hs, hc2, 11), gcar);
+    check(sd_surface_pixel_at(hs, hc2, 20), gcar);
+    check(sd_surface_pixel_at(hs, hc2, 21) != gcar, 1);
     dh_focus_set(0);
     # ⚠ THE BITMAP ARM DID NOT MOVE: a widget draws what the public call at the box's own `h` draws.
     var hb1 = sd_surface_new(200, 60);

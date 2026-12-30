@@ -284,10 +284,10 @@ fn main(): i64 {
     # ---- the theme binding itself ------------------------------------------------------------
     check(dh_theme_on_accent(), sd_rgb(0x0B, 0x0C, 0x0E));   # mudra-dark: the carbon void
     rupa_theme_set_active_name("shanta-light");
-    check(dh_theme_on_accent(), sd_rgb(0x2B, 0x26, 0x20));   # ...and it follows the active theme
+    check(dh_theme_on_accent(), sd_rgb(0x14, 0x11, 0x0C));   # ...and it follows the active theme
     # ⚠ `faint` and `held` were published by rupa and never bound here until 0.9.20.
     check(dh_theme_faint(), sd_rgb(0xB3, 0xA8, 0x8F));
-    check(dh_theme_held(), sd_rgb(0x6F, 0x7D, 0x5F));
+    check(dh_theme_held(), sd_rgb(0x4F, 0x73, 0x39));
     rupa_theme_set_active_name("mudra-dark");
 
     # ---- 0.9.26: the HORIZONTAL list ----------------------------------------------------------

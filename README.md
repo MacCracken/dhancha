@@ -1,6 +1,6 @@
 # dhancha
 
-Version: 0.14.0
+Version: 0.15.0
 
 **dhancha** (ढाँचा — Hindi/Sanskrit: *framework / structure / scaffold*)
 is a pure-Cyrius **client-side widget toolkit / desktop app framework**
@@ -20,7 +20,8 @@ It owns:
   the US layout, and a loop (`dh_client_run`) for an app that keeps its tree,
 - the **draw** — the tree into a sadish `SdSurface`: backgrounds and borders via sadish, text via
   kashi (the bitmap system font: CP437, plus dashes, quotes and pictures) or rekha (a scalable face),
-  one glyph per UTF-8 character either way, colours from rupa's theme tokens; with a per-frame arena
+  one glyph per UTF-8 character either way, colours from rupa's theme tokens, the accent only where the keys
+  go; with a per-frame arena
   so a rendered frame costs the global heap nothing, and
 - the **client connection** — `dh_client_connect` / `_present` / `_next_event` / `_poll_event`
   over setu, the display-protocol contract shared with the aethersafha compositor.
@@ -39,7 +40,7 @@ compositor composites onto the screen over the native display protocol.
   Wayland is refused, not ported.
 - **Filed issues** — [`docs/development/issues/`](docs/development/issues/) while open,
   [`issues/archived/`](docs/development/issues/archived/) once a release addresses them.
-- **The gates** — `programs/*_test.cyr`, twenty-six self-checking RUN suites; CI runs them all, plus
+- **The gates** — `programs/*_test.cyr`, twenty-eight self-checking RUN suites; CI runs them all, plus
   lint / fmt / vet / distlib / sidecar.
 
 ## Place in the stack

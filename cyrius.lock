@@ -1,8 +1,8 @@
 commit	e175547e2b8ceb80739cb3ac4ad7c7236a669213	kashi	https://github.com/MacCracken/kashi.git	1.5.0
 commit	5d83b7addf6de3a1a3bd75a2f8b0ebe1b00cd94e	rekha	https://github.com/MacCracken/rekha.git	1.3.1
-commit	8865e0a4dd51327ff386e8f3ac25d08b9f52c4e9	rupa	https://github.com/MacCracken/rupa.git	0.2.2
+commit	c3d0a87ef766216f3b7c5eb33abbcfa6a9433e9a	rupa	https://github.com/MacCracken/rupa.git	0.2.3
 commit	df1e858968bc92e31d530f491ae4f77bdd3f1bf2	sadish	https://github.com/MacCracken/sadish.git	0.12.2
-commit	76c11c410d743f13ef536b8b3e60ac0c84354e2f	setu	https://github.com/MacCracken/setu.git	0.10.0
+commit	203881f8e9860a96b9d627e28f5d7be7cd6ca1b6	setu	https://github.com/MacCracken/setu.git	0.11.0
 fa27785c5bd852b58a8194d8270d66595668fb48ef31ed9e5bdca903f6e3e474  lib/alloc.cyr
 f952980af337ed029e5845c133be16e808c8f9c1bdd30314eda097ddc6044649  lib/alloc_agnos.cyr
 4e0c65176fa134a0dcb2d0b84f9047a57f77ec8dd93add6580690550708690c6  lib/alloc_cx.cyr
@@ -28,9 +28,9 @@ f7a1e1c439d65f16083216151eeea6fb0a69069ef2c1d622dac9a1723e3bc17b  lib/io.cyr
 2c9693a90c338fbe388d053eb6e4d3f66e76a3b20a0ce07feb3573e0810e03d3  lib/poison.cyr
 a378d4435b265f4177c82694e820b88a9b55198afcef980da2b35e4c4bc05d32  lib/rekha.cyr
 e66e0d3c1886cfc2b56551f8a7530a7a88647e3d0bc787c56974420259d903af  lib/result.cyr
-4db85f09e0822963a0c5394333e4cd433ee0f6f5e51e56e18342b0cc106cbf3c  lib/rupa.cyr
+65a1bd0b10d8296ce156ae5ee484e2740990fa1d2db8d95f0dcb9d6e87cc7b89  lib/rupa.cyr
 ff68070eaca9783a865c5a7b2896ebccfbbe957e3b2fe2ab0535620b8b6aec36  lib/sadish.cyr
-996abbd03bdcdcec2a8e817be78cff7f97f3372add65b9b2cb92577a42da2519  lib/setu.cyr
+9503dcf7ff93689e2567dc481f35dc4b109772fc81280d31d4ef4829c2080178  lib/setu.cyr
 7880134d88fee3b04f697dfda6adf239cf954cfd09bcec15bbe6bff9db71c51d  lib/str.cyr
 9a5f2dd92226a6cd311e8381e1e31cc969f07d2eb8a49dd23e82d00dcbde484b  lib/string.cyr
 99ddcd46864e2ea98a9d664c9ab2711d3d4110ea2714210f57c54b00e9913cf7  lib/syscalls.cyr

@@ -216,7 +216,7 @@ fn t_pointer_and_pixels(): i64 {
     check(count(sds, edge, 0, 200, 60, dh_theme_ink()), 0);
     check(count(sds, 0, 0, 10, 60, dh_theme_ink()), 0);
     check(dh_widget_scroll_x(t), 31 * 9 - (100 - 7));
-    check(pixel(sds, 10 + 3 + 100 - 7, 20), dh_theme_ink() & 0xFFFFFF);          # the caret, at the right end
+    check(pixel(sds, 10 + 3 + 100 - 7, 20), dh_theme_accent() & 0xFFFFFF);       # the caret, at the right end
     # A press is placed by what is seen, not by where the text began.
     dh_input_time(9000);
     send(root, POINTER_MOVE, 10 + 3 + 100 - 7 - 9, 20);

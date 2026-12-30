@@ -254,6 +254,17 @@ fn dh_focus_set(wgt): i64 {
 }
 fn dh_focus_get(): i64    { return _dh_focus; }
 
+# Does the window have the keyboard? 1 until somebody says otherwise, so an app that never hears of it draws as before.
+# ⚠ Not part of `dh_reset_input`: another tree in the window does not give the keyboard back.
+var _dh_window_focused = 1;
+
+# @public — the keyboard came to this window (1) or went to another (0). `dh_dispatch` calls it for a FOCUS event, so
+# only an app with a loop of its own has to, and then it draws a frame.
+fn dh_window_focus_set(on): i64 { _dh_window_focused = on != 0; return DHANCHA_OK; }
+
+# @public — 1 while this window has the keyboard.
+fn dh_window_focused(): i64 { return _dh_window_focused; }
+
 # @public — the modifiers held now, as `dh_loop_run` tracks them: what a wheel or a click handler asks, because
 # those events carry none (0.13.1).
 fn dh_mods_get(): i64 { return _dh_mods; }
@@ -724,6 +735,7 @@ fn dh_pointer_release(target): i64 {
 fn dh_dispatch(root, ev): i64 {
     if (root == 0) { return DHANCHA_ERR_BAD_WIDGET; }
     if (ev == 0)   { return DHANCHA_ERR_OTHER; }
+    if (dh_event_kind(ev) == FOCUS) { dh_window_focus_set(dh_event_a(ev)); }
     var focus = dh_focus_get();
     var r = dh__dispatch(root, ev);
     # What had the focus may have left the tree meanwhile, and then there is nobody to tell.

@@ -105,7 +105,7 @@ fn dh_measure(wgt, out): i64 {
         nat_w = max_w;
         nat_h = sum_h + gap_total;
     }
-    var out_w = nat_w + pad + pad;
+    var out_w = nat_w + pad + pad + dh_widget_indent(wgt);
     var out_h = nat_h + pad + pad;
     # an explicit pref on an axis is an exact size — it wins over content,
     # matching dh_child_main so measure and layout agree (no fit overflow)
@@ -184,9 +184,9 @@ fn dh_layout_none(wgt, x, y, w, h): i64 {
 fn dh_layout_box(wgt, x, y, w, h, vertical): i64 {
     var pad = dh_widget_padding(wgt);
     var gap = dh_widget_gap(wgt);
-    var cx = x + pad;
+    var cx = x + pad + dh_widget_indent(wgt);
     var cy = y + pad;
-    var cw = w - pad - pad;
+    var cw = w - pad - pad - dh_widget_indent(wgt);
     var chh = h - pad - pad;
     if (cw < 0) { cw = 0; }
     if (chh < 0) { chh = 0; }

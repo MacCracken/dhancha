@@ -800,16 +800,12 @@ fn dh_draw_widget_ink(sds, wgt, font, clx, cly, clw, clh, ink, forced): i64 {
     # focused selection with `accent`, and every child was then drawn in the theme's primary `ink` —
     # on MUDRA dark, 0xE7E9EF on 0x00E5FF is a contrast ratio of **1.27:1**. The one row the operator
     # is looking at was the one row that could not be read.
-    # ⚠ ONLY THE ACCENT FILL NEEDS THIS. An unfocused list fills its selection with `line` instead,
-    # and normal ink reads fine on `line` in all four grounds — so the swap is gated on focus exactly
+    # ⚠ ONLY THE ACCENT FILL NEEDS THIS. Without the keys the fill is `line` instead,
+    # and normal ink reads fine on `line` in all four grounds — so the swap is gated on `dh_has_keys` exactly
     # as the fill is, and the two cannot drift apart.
+    # ⛔ A GRID'S CELL TOO (0.15.0). It had the same fill from 0.9.25 on and kept `ink`, 1.27:1 on MUDRA dark.
     var selrow = 0;
-    if (dh_widget_kind(wgt) == LIST) {
-        if (dh_focus_within(wgt) == 1) {
-            var ssel = dh_widget_sel(wgt);
-            if (ssel >= 0) { selrow = dh_list_row_at(wgt, ssel); }
-        }
-    }
+    if (dh_has_keys(wgt) == 1) { selrow = dh_chosen(wgt); }
     var child = dh_widget_first_child(wgt);
     while (child != 0) {
         var cink = ink;
@@ -820,9 +816,28 @@ fn dh_draw_widget_ink(sds, wgt, font, clx, cly, clw, clh, ink, forced): i64 {
         dh_draw_widget_ink(sds, child, font, kx0, ky0, kx1 - kx0, ky1 - ky0, cink, cforced);
         child = dh_widget_next_sibling(child);
     }
+    # After the children, or a cell's picture would cover it.
+    if ((dh_widget_flags(wgt) & DH_FLAG_MARKED) != 0) {
+        # Beside the highlight it stands on the ground of the list, whatever ink the row's text had to take.
+        if (dh_widget_indent(wgt) >= DH_MARK_W) { ink = dh_theme_ink(); }
+        dh_fill_rect_clip(sds, x, y, DH_MARK_W, h, ink, clx, cly, clw, clh);
+    }
     if ((dh_widget_flags(wgt) & DH_FLAG_SCROLLBAR) != 0) {
         dh_draw_scrollbar(sds, wgt, kx0, ky0, kx1 - kx0, ky1 - ky0);
     }
+    return 0;
+}
+
+# The width of a mark's bar. ⛔ NOT WIDER: the text of a row begins `dh_text_inset` px from the same edge, 3 with the
+# system font and 2 with a face, and there it would touch the first letter.
+var DH_MARK_W = 2;
+
+# The chosen row of a LIST or cell of a GRID, or 0: the one that is filled, and whose text is to be read on that.
+fn dh_chosen(wgt): i64 {
+    var sel = dh_widget_sel(wgt);
+    if (sel < 0) { return 0; }
+    if (dh_widget_kind(wgt) == LIST) { return dh_list_row_at(wgt, sel); }
+    if (dh_widget_kind(wgt) == GRID) { return dh_grid_cell_at(wgt, sel); }
     return 0;
 }
 
@@ -830,8 +845,8 @@ fn dh_draw_widget_ink(sds, wgt, font, clx, cly, clw, clh, ink, forced): i64 {
 # ellipsis if it asks for one.
 fn dh_draw_own_text(sds, wgt, font, clx, cly, clw, clh, ink): i64 {
     var text = dh_widget_text(wgt);
-    var x = dh_widget_x(wgt);
-    var w = dh_widget_w(wgt);
+    var x = dh_widget_x(wgt) + dh_widget_indent(wgt);
+    var w = dh_widget_w(wgt) - dh_widget_indent(wgt);
     var em = dh_widget_em(wgt);
     var y = dh_widget_y(wgt) + (dh_widget_h(wgt) - em) / 2;
     if (dh_widget_kind(wgt) == COMBO) {
@@ -879,7 +894,8 @@ fn dh_draw_own_text(sds, wgt, font, clx, cly, clw, clh, ink): i64 {
 # A TEXTINPUT: its text, scrolled so that the caret is in the box, the selection, the hint, and the caret.
 #
 # ⭐ THE CARET (0.9.7). Drawn only on the FOCUSED field: a caret in every text box at once says every box is taking
-# input, which is exactly the thing the operator uses it to find out.
+# input, which is exactly the thing the operator uses it to find out. ⛔ For the same reason not in a window without
+# the keyboard, and in the accent, which says where the keys go (0.15.0).
 # ⚠ THE SCROLL IS KEPT ON THE WIDGET BY THE DRAW (0.13.1), because only the draw knows the face, and a click has
 # to be placed by the same number (`dh_text_index_at`).
 # ⚠ CUT AT THE FIELD'S OWN BOX. Through 0.13.0 a text longer than its field ran on over what stood beside it.
@@ -894,6 +910,7 @@ fn dh_draw_field(sds, wgt, font, clx, cly, clw, clh, ink): i64 {
     var inset = dh_text_inset(font);
     var focused = 0;
     if (dh_focus_get() == wgt) { focused = 1; }
+    var keyed = focused & dh_window_focused();
     store64(wgt + DH_W_DRAWN_FONT, font);
 
     # The inside of the box, and what is seen of it
@@ -934,12 +951,12 @@ fn dh_draw_field(sds, wgt, font, clx, cly, clw, clh, ink): i64 {
         if (sx1 > sx0) {
             var ground = dh_theme_line();
             var over = ink;
-            if (focused == 1) { ground = dh_theme_accent(); over = dh_theme_on_accent(); }
+            if (keyed == 1) { ground = dh_theme_accent(); over = dh_theme_on_accent(); }
             dh_fill_rect_clip(sds, sx0, ty, sx1 - sx0, em, ground, x0, y0, x1 - x0, y1 - y0);
             dh_draw_text_em(sds, font, text, x - off, ty, em, sx0, y0, sx1 - sx0, y1 - y0, over);
         }
     }
-    if (focused == 0) { return 0; }
+    if (keyed == 0) { return 0; }
     # As high as the text, and off the box's own border rows when the em fills the box.
     var cy = ty;
     var cend = ty + em;
@@ -949,7 +966,7 @@ fn dh_draw_field(sds, wgt, font, clx, cly, clw, clh, ink): i64 {
         if (cend > y + h - 1) { cend = y + h - 1; }
     }
     var cx = x + inset - off + caret_px;
-    return dh_fill_rect_clip(sds, cx, cy, 1, cend - cy, dh_theme_ink(), x, y0, x1 - x + 1, y1 - y0);
+    return dh_fill_rect_clip(sds, cx, cy, 1, cend - cy, dh_theme_accent(), x, y0, x1 - x + 1, y1 - y0);
 }
 
 # The width of a scroll thumb (0.13.1).
@@ -977,8 +994,8 @@ fn dh_draw_scrollbar(sds, wgt, clx, cly, clw, clh): i64 {
 # porting its panes onto LIST deleted the truncation and the scroll arithmetic and left its
 # `if (selected) { bg = accent }` block untouched. A container that owns the selection must own how
 # the selection LOOKS, or it has only taken half the job.
-# ⚠ ACCENT WHEN FOCUSED, MUTED OTHERWISE. Two panes both showing an accented row is a display that
-# cannot answer "which one do my arrow keys drive" — the single question a two-pane file manager
+# ⚠ ACCENT WHEN IT HAS THE KEYS, MUTED OTHERWISE (`dh_has_keys`). Two panes both showing an accented row is a display
+# that cannot answer "which one do my arrow keys drive" — the single question a two-pane file manager
 # exists to make obvious. This is the rule crab, puka and the launcher had each written separately.
 # ⭐⭐ THE BAR (0.9.22) — two rects, and the second one's WIDTH is the information.
 #
@@ -1039,10 +1056,12 @@ fn dh_draw_progress(sds, wgt, x, y, w, h, clx, cly, clw, clh): i64 {
     # that would otherwise make "done" and "nearly done" look the same.
     var fw = w * p / 1000;
     if (fw <= 0) { return 0; }
-    return dh_fill_rect_clip(sds, x, y, fw, h, dh_theme_accent(), clx, cly, clw, clh);
+    # ⛔ `mute`, NOT `accent`, SINCE 0.15.0: a bar has no keys, and the accent says where those go. The desktop's own
+    # gauges are of this colour too.
+    return dh_fill_rect_clip(sds, x, y, fw, h, dh_theme_mute(), clx, cly, clw, clh);
 }
 
-# The selected GRID cell's highlight. ⚠ Same split as a list's: `accent` when the grid holds focus,
+# The selected GRID cell's highlight. ⚠ Same split as a list's: `accent` when the grid has the keys,
 # `line` when it does not — two grids side by side must say which one the arrow keys drive, and a
 # muted highlight is how a pane that is merely *remembering* a selection says so.
 # ⛔ FROM THE CELL'S LAID-OUT BOX, never from the wrap arithmetic. Recomputing it here would be a
@@ -1053,9 +1072,10 @@ fn dh_draw_grid_selection(sds, wgt, clx, cly, clw, clh): i64 {
     var cell = dh_grid_cell_at(wgt, sel);
     if (cell == 0) { return 0; }
     var col = dh_theme_line();
-    if (dh_focus_within(wgt) == 1) { col = dh_theme_accent(); }
-    return dh_fill_rect_clip(sds, dh_widget_x(cell), dh_widget_y(cell),
-      dh_widget_w(cell), dh_widget_h(cell), col, clx, cly, clw, clh);
+    if (dh_has_keys(wgt) == 1) { col = dh_theme_accent(); }
+    var ind = dh_widget_indent(cell);
+    return dh_fill_rect_clip(sds, dh_widget_x(cell) + ind, dh_widget_y(cell),
+      dh_widget_w(cell) - ind, dh_widget_h(cell), col, clx, cly, clw, clh);
 }
 
 fn dh_draw_list_selection(sds, wgt, clx, cly, clw, clh): i64 {
@@ -1064,10 +1084,10 @@ fn dh_draw_list_selection(sds, wgt, clx, cly, clw, clh): i64 {
     var row = dh_list_row_at(wgt, sel);
     if (row == 0) { return 0; }
     var col = dh_theme_line();
-    if (dh_focus_within(wgt) == 1) { col = dh_theme_accent(); }
-    var rx = dh_widget_x(row);
+    if (dh_has_keys(wgt) == 1) { col = dh_theme_accent(); }
+    var rx = dh_widget_x(row) + dh_widget_indent(row);
     var ry = dh_widget_y(row);
-    var rw = dh_widget_w(row);
+    var rw = dh_widget_w(row) - dh_widget_indent(row);
     var rh = dh_widget_h(row);
     return dh_fill_rect_clip(sds, rx, ry, rw, rh, col, clx, cly, clw, clh);
 }

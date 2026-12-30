@@ -168,8 +168,8 @@ git = "https://github.com/MacCracken/rupa.git"
 # built against until it is pushed, which is how a burn ends up testing last week's tokens.
 # ⚠ dormant (0.10.3) — uncomment for local work on an unpushed sibling; never commit it live.
 # path = "../rupa"
-# 0.2.2 is rupa's latest tag, cut for cyrius 6.7.24 (0.13.0's pin): its version stamp is all that moved.
-tag = "0.2.2"
+# 0.2.3 changed six colours, so that text on every ground clears 4.5:1.
+tag = "0.2.3"
 modules = ["dist/rupa.cyr"]
 
 [deps.rekha]
@@ -277,5 +277,6 @@ git = "https://github.com/MacCracken/setu.git"
 # 0.13.0 moved this pin 0.9.1 -> 0.9.2, the tag cut for cyrius 6.7.24. A client record grew to 320 bytes
 # (`SETU_C_SZ`), and on Linux a resize can be refused with -45 while the compositor is not reading.
 # 0.14.0 moved it 0.9.2 -> 0.10.0, which adds the clipboard's messages and changes nothing that was there.
-tag = "0.10.0"
+# 0.15.0 moved it 0.10.0 -> 0.11.0, which adds the theme's message and changes nothing that was there.
+tag = "0.11.0"
 modules = ["dist/setu.cyr"]

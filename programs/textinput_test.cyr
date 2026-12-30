@@ -209,7 +209,13 @@ fn main(): i64 {
     dh_draw_widget(sds, fw, 0, 0, 0, 60, 20);
     var focused = sd_surface_pixel_at(sds, 21, 10);
     check(unfocused, 0x00000000);                # no focus -> no caret
-    check(focused != 0x00000000, 1);             # focused -> a caret stands at the column
+    check(focused, dh_theme_accent());           # focused -> a caret stands at the column
+    # ⛔ Focused in a window without the keyboard -> none: what is typed goes to another one.
+    dh_window_focus_set(0);
+    sd_clear(sds, 0x00000000);
+    dh_draw_widget(sds, fw, 0, 0, 0, 60, 20);
+    check(sd_surface_pixel_at(sds, 21, 10), 0x00000000);
+    dh_window_focus_set(1);
 
     # ---- ⭐⭐ END TO END: a key through the REAL dispatcher reaches the buffer ---------------
     # ⛔ EVERY CHECK ABOVE CALLS `dh_text_key` DIRECTLY, and all of them would still pass if the

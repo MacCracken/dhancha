@@ -58,6 +58,9 @@ enum DhWidgetKind {
     # 0.13.1 — a box that opens a list to choose one of several texts from. See combo.cyr. It earns a
     # kind by the same rule: which texts, which one, and whether it is open is state no other kind holds.
     COMBO     = 9;
+    # 0.16.0 — nodes below nodes, that open and close. See tree.cyr. What is open and what is chosen is state no other
+    # kind holds, and it is in a record of the app's, not here.
+    TREE      = 10;
 }
 
 # Field offsets (bytes) into a DhWidget record.
@@ -179,12 +182,12 @@ enum DhWidgetField {
     DH_W_LAST_CHILD   = 320;
     # 0.13.1, all appended, so no offset above moved.
     DH_W_MARK         = 328;   # TEXTINPUT: the other end of the selection, a byte offset like the caret; -1 = none
-    DH_W_HINT         = 336;   # TEXTINPUT / COMBO: a cstring drawn in `mute` while there is no text, or 0
+    DH_W_HINT         = 336;   # a cstring drawn in `mute` while a TEXTINPUT / COMBO has no text, a TREE no node; or 0
     DH_W_EM           = 344;   # the pixel em of this widget's text, or 0 for `dh_text_em_for`'s rule
     # The face of this widget AND everything below it: 0 inherits, DH_FONT_SYSTEM is the bitmap font.
     DH_W_FONT         = 352;
     DH_W_DRAWN_FONT   = 360;   # TEXTINPUT / COMBO: the face it was last drawn with, for a click to be placed by
-    DH_W_ITEMS        = 368;   # COMBO: an array of cstring pointers the app owns, or 0
+    DH_W_ITEMS        = 368;   # COMBO: an array of cstring pointers the app owns, or 0. TREE: the app's record
     DH_W_ITEM_COUNT   = 376;
     # 0.15.0 — px at the left edge of a row or cell that stay free, for its mark (`dh_widget_set_indent`).
     DH_W_INDENT       = 384;
@@ -260,7 +263,7 @@ enum DhWidgetFlag {
     DH_FLAG_TEXT_CENTER = 32;
     DH_FLAG_TEXT_END    = 64;
     # 0.13.1 — a LIST, GRID or scrolling BOX whose content is taller than it shows where it is, by a thumb at
-    # its right edge. Paint only.
+    # its right edge. Paint only. A TREE has one at the bottom too, for a content that is wider.
     DH_FLAG_SCROLLBAR   = 128;
     # 0.13.1 — a BOX that the wheel scrolls (`dh_scroll_by`). A LIST and a GRID need no flag for it.
     DH_FLAG_SCROLLS     = 256;
@@ -565,7 +568,8 @@ fn dh_widget_set_pref(wgt, w, h): i64 {
     return DHANCHA_OK;
 }
 
-# @public — the text drawn in `mute` while a TEXTINPUT or COMBO has none (0.13.1). Borrowed; 0 = none.
+# @public — the text drawn in `mute` while a TEXTINPUT or COMBO has none (0.13.1), or a TREE has no node (0.16.0).
+# Borrowed; 0 = none.
 fn dh_widget_set_hint(wgt, text): i64 {
     if (wgt == 0) { return DHANCHA_ERR_BAD_WIDGET; }
     store64(wgt + DH_W_HINT, text);
@@ -615,7 +619,7 @@ fn dh_widget_set_userdata(wgt, ud): i64 {
     return DHANCHA_OK;
 }
 
-# Can this widget take keyboard focus? BUTTON / TEXTINPUT / LIST / GRID / COMBO do; structural
+# Can this widget take keyboard focus? BUTTON / TEXTINPUT / LIST / GRID / COMBO / TREE do; structural
 # nodes (WINDOW / BOX / LABEL) do not. Click-to-focus consults this.
 fn dh_widget_focusable(wgt): i64 {
     if (wgt == 0) { return 0; }
@@ -629,6 +633,7 @@ fn dh_widget_focusable(wgt): i64 {
     # So does a GRID, for the same reason (0.13.1: `dh_dispatch` gives it the arrow keys), and a COMBO.
     if (k == GRID)      { return 1; }
     if (k == COMBO)     { return 1; }
+    if (k == TREE)      { return 1; }
     return 0;
 }
 

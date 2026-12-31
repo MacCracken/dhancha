@@ -69,10 +69,11 @@ modules = [
     "src/theme.cyr",
     "src/table.cyr",
     "src/surface.cyr",
-    # 0.13.1. combo.cyr reads surface.cyr's text measure and event.cyr's kinds; loop.cyr is what dh_client.cyr
-    # hands its connection to.
+    # 0.13.1. combo.cyr reads surface.cyr's text measure and event.cyr's kinds, and so does tree.cyr (0.16.0); loop.cyr
+    # is what dh_client.cyr hands its connection to.
     "src/keys.cyr",
     "src/combo.cyr",
+    "src/tree.cyr",
     "src/loop.cyr",
     "src/setu_client.cyr",
     "src/setu_input.cyr",

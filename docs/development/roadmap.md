@@ -1,6 +1,6 @@
 # dhancha — Roadmap
 
-> **Last updated:** 2026-12-29, at **0.15.0**.
+> **Last updated:** 2026-12-31, at **0.16.0**.
 >
 > This file tracks **forward-facing work only**. A finished item leaves. What already shipped is in
 > [`CHANGELOG.md`](../../CHANGELOG.md), release by release, with the measurement each claim rests
@@ -37,28 +37,37 @@ listed both as *blocked on a sibling*; neither was — see CHANGELOG 0.10.4.
 
 What remains is **scheduled** (a booked bite with a consumer waiting), **pinned** (real, evidenced,
 unscheduled), or an explicit **non-goal**. No scheduled item is blocked on a sibling at this release.
-Pinned below and a sibling's to repair: setu's wait on agnos, sadish's accumulator, and three of the four
+Pinned below and a sibling's to repair: setu's wait on agnos, sadish's accumulator, and three of the five
 blocks that a caller's allocation scope takes away.
 
 ---
 
 ## Scheduled
 
-### TREE, and COLUMNS as a browser — designed with caller-owned state
+### TREE — nodes that are dragged
+
+TREE shipped at 0.16.0 (`src/tree.cyr`). Wanted next, by salai's own roadmap (*Parenting*) and by any file manager: dropping a
+node on another one, to change its parent or to move a file into a folder. `dh_tree_event` already says which node is dragged
+and on which one it was dropped, with the drag-drop there is (`programs/tree_test.cyr`, `t_events`). Two things are missing:
+
+- **The row a drop would go to does not look like it.** A drag says nothing to what is under it until it ends, so the draw
+  (`dh_draw_tree`) has nothing to mark.
+- **Several nodes cannot be dragged as one.** A press on one of several chosen nodes chooses it alone (`dh_tree_press`), before
+  it is known whether a drag begins. It would have to wait for the release.
+
+*Done when* `tree_test` drags two chosen nodes onto a third, with that one marked on the way.
+
+### COLUMNS as a browser, and the design rule for it
 
 The standing ask of the archived filing
 [`issues/archived/2026-08-31-immediate-mode-consumers-and-the-retained-tree-assumption.md`](issues/archived/2026-08-31-immediate-mode-consumers-and-the-retained-tree-assumption.md):
 a widget that is *stateful by nature* must keep that state where a per-frame-arena consumer can hold
 it — an opaque record the caller owns across frames, dhancha supplying geometry and painting (the
-shape `dh_cols_*` uses, `src/table.cyr:29`), or a toolkit-held mode an arena'd caller can decline.
-0.9.24's keys made retained state *recoverable* (`dh_widget_set_key`, `src/widget.cyr`); they do not
-make the widget the right place to *keep* it. Of the three widgets the filing named: **GRID** shipped
-at 0.9.25 (`src/grid.cyr`); **COLUMNS** shipped at 0.9.20 as the shared width spec a header and its
-rows agree on (`src/table.cyr` — a table, not a miller browser); a menu **bar** is `dh_list_new_h`
-(0.9.26, `src/list.cyr`). Still absent: **TREE** (an expanded/collapsed set — the most retained
-state of the three) and a **miller-columns browser** (a selection and a scroll offset *per column*).
-`grep -cE 'fn dh_tree_' src/*.cyr` → 0. Neither is booked until a consumer names the state it
-needs; when one does, the design rule above is the whole of the requirement.
+shape of `dh_cols_*`, `src/table.cyr:29`, and of TREE's record, `dh_tree_state_new`), or a toolkit-held mode an arena'd
+caller can decline. 0.9.24's keys made retained state *recoverable* (`dh_widget_set_key`, `src/widget.cyr`); they do not
+make the widget the right place to *keep* it. Of what the filing named, one is still absent: a **miller-columns browser**
+(a selection and a scroll offset *per column*); `src/table.cyr` is a table, not that. It is not booked until a consumer
+names the state it needs; when one does, the design rule above is the whole of the requirement.
 
 ---
 
@@ -81,7 +90,7 @@ needs; when one does, the design rule above is the whole of the requirement.
   with cylander. ⚠ An AGNOS desktop gives Ctrl with C, X, V and A only, and those from aethersafha 0.18.6 on, so going
   and deleting by words does not arrive there.
 - **A COMBO is for a tree that is kept.** Its open list lives in the tree, so one built in a frame arena loses it
-  with the frame. An app like crab wants the list's state in its own hands, as with TREE above.
+  with the frame. An app like crab wants the list's state in its own hands, as a TREE's is.
 - **An allocation scope opens after the first poll and the first frame.** Since cyrius 6.7.19 a program
   can send every `alloc` to a scope of its own (`alloc_push`) and take it all back at once. A block that a
   library makes on first use and keeps goes back with it, and the next call uses it all the same. The
@@ -99,6 +108,10 @@ needs; when one does, the design rule above is the whole of the requirement.
     `dh_surface_pixels` hands out is made the same way. dhancha's own. It cannot be static, and making it
     outside any scope takes `alloc_push(default_alloc())`, so it waits for the item above: crab and puka
     build `src/` on 6.7.18, which has neither the call nor the fault.
+
+  0.16.0 adds a fifth, by reading and not measured: **a TREE's record** makes room for the rows in view at the first
+  draw (`dh__tree_room`, `src/tree.cyr`), and more for its sets of ids when they grow (`dh__ids_room`), which a click can
+  do at any time. dhancha's own, with the same repair as the one before it.
 
   Until then: poll once and draw one frame, the largest and most detailed there will be, before the first
   scope opens. After that the same poll and frame in a scope overwrote nothing and drew the same pixels,
@@ -147,7 +160,7 @@ needs; when one does, the design rule above is the whole of the requirement.
 
 ## What would legitimately reopen an item here
 
-- A consumer naming the state a TREE or a miller browser must keep → the design rule above.
+- A consumer naming the state a miller browser must keep → the design rule above.
 - A label the system font cannot show → *Only what kashi's cells hold*.
 
 ## Where to look for…

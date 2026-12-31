@@ -57,13 +57,16 @@ enum DhEventKind {
     POINTER_SCROLL = 14;
     # 0.13.1 — synthesized, all three. Prefixed, where the names above are bare, because these are words an
     # app is likely to have a use for itself.
-    DH_EV_CHANGE    = 15;   # a TEXTINPUT's text, or the choice of a LIST, GRID or COMBO, changed by input
+    DH_EV_CHANGE    = 15;   # a TEXTINPUT's text, or the choice of a LIST, GRID, COMBO or TREE, changed by input
     DH_EV_FOCUS_IN  = 16;   # input moved the keyboard focus to this widget
     DH_EV_FOCUS_OUT = 17;   # ... and away from this one
     # 0.14.0 — text that was asked for with `dh_paste_ask` is there: `a` = its bytes, `b` = how many. A source hands
     # it to the loop, and it goes to the widget that asked, if that still has the focus. A handler that takes it has
     # it; otherwise a TEXTINPUT puts it in at the caret. It lasts until the handlers return.
     DH_EV_PASTE     = 18;
+    # 0.16.0 — input opened a node of a TREE (`b` = 1) or closed it (0); `a` = the app's number for it. An app that
+    # reads what is below a node when it is wanted reads it now.
+    DH_EV_TOGGLE    = 19;
 }
 
 # Well-known key codes the toolkit acts on itself (values are ASCII /
@@ -184,6 +187,7 @@ var _dh_mods = 0;
 var _dh_clicks = 0;
 var _dh_click_at = 0;
 var _dh_click_on = 0;
+var _dh_click_key = 0;             # its key, for a tree made anew between the two (0.16.0)
 
 # The event a poll hands out: one DhEvent, 56 B (ONE EVENT FOR THE WIRE, below).
 # ⚠ `_dh_running` STAYS RIGHT BEHIND IT. A store too short is written past, over the global that follows,
@@ -295,6 +299,7 @@ fn dh_reset_input(): i64 {
     _dh_press_key = 0;
     _dh_drag_key = 0;
     _dh_click_on = 0;
+    _dh_click_key = 0;
     _dh_paste_for = 0;
     _dh_paste_key = 0;
     dh_combo_forget();
@@ -715,7 +720,7 @@ fn dh_pointer_release(target): i64 {
 #            backward) instead moves focus and is toolkit-consumed;
 #            Enter/Return/Space on a focused BUTTON also synthesizes ACTIVATE.
 #            A key no handler took edits a TEXTINPUT, moves the selection of a
-#            LIST or GRID (Enter / Space there is ACTIVATE), or opens a COMBO.
+#            LIST, GRID or TREE (Enter / Space there is ACTIVATE), or opens a COMBO.
 #   FOCUS -> the focused widget.
 #   POINTER_MOVE -> updates the tracked pointer position, hit-tests there,
 #            and emits POINTER_ENTER/LEAVE on hover boundary crossings.
@@ -723,14 +728,16 @@ fn dh_pointer_release(target): i64 {
 #            press target + origin + click-to-focus; a release either DROPS
 #            an in-progress drag or (if none) synthesizes ACTIVATE on the
 #            pressed widget (a click). A press no handler took places the
-#            caret, chooses the row or cell under it, or opens a COMBO.
+#            caret, chooses the row, cell or node under it, or opens a node or
+#            a COMBO. In a TREE only the left button does.
 #   POINTER_SCROLL -> hit-tests at the tracked position; what no handler took
-#            scrolls the nearest container that has somewhere to go.
+#            scrolls the nearest container that has somewhere to go: down, or
+#            with Shift held a TREE sideways.
 #   DRAG  -> hit-tests at the tracked position.
 # The resolved target is stamped into ev, then the raw event PROPAGATES
 # (capture root->target, then bubble target->root). Higher-level events
 # (ENTER/LEAVE, ACTIVATE, DRAG_START/MOVE/DROP/END, and from 0.13.1
-# DH_EV_CHANGE and DH_EV_FOCUS_IN/OUT) are synthesized around it.
+# DH_EV_CHANGE and DH_EV_FOCUS_IN/OUT, from 0.16.0 DH_EV_TOGGLE) are synthesized around it.
 # Returns DHANCHA_OK.
 fn dh_dispatch(root, ev): i64 {
     if (root == 0) { return DHANCHA_ERR_BAD_WIDGET; }
@@ -824,7 +831,7 @@ fn dh__dispatch(root, ev): i64 {
     }
     if (kind == POINTER_BTN) {
         if (dh_event_b(ev) == 1) {
-            if (dh_event_consumed(ev) == 0) { dh__pressed(target); }
+            if (dh_event_consumed(ev) == 0) { dh__pressed(target, dh_event_a(ev)); }
         }
         if (dh_event_b(ev) == 0) { dh_pointer_release(target); }
     }
@@ -863,20 +870,33 @@ fn dh__dispatch(root, ev): i64 {
 # Counts the presses in a row on one widget.
 fn dh__count_click(target): i64 {
     var again = 0;
+    var key = dh_widget_key(target);
+    var same = target == _dh_click_on;
+    # ⚠ In a frame arena another widget may be where that one was.
+    if (key != 0) { same = key == _dh_click_key; }
     if (_dh_now != 0) {
-        if (target == _dh_click_on) {
+        if (same == 1) {
             if (_dh_now - _dh_click_at <= DH_DOUBLE_CLICK_MS) { again = 1; }
         }
     }
+    # The rows of a TREE are no widgets: two presses on two of them are no double click.
+    if (dh__tree_pressed(target) == 0) { if (dh_tree_state(target) != 0) { again = 0; } }
     if (again == 1) { _dh_clicks = _dh_clicks + 1; } else { _dh_clicks = 1; }
     _dh_click_on = target;
+    _dh_click_key = key;
     _dh_click_at = _dh_now;
     return _dh_clicks;
 }
 
-# What a press does to `target` when no handler took it.
-fn dh__pressed(target): i64 {
+# What a press of `button` does to `target` when no handler took it. 1 is the left one.
+fn dh__pressed(target, button): i64 {
     if (target == 0) { return 0; }
+    # ⚠ In a TREE the other buttons are the app's: one that opens a menu for a node is not to close it, or to choose it
+    # alone while it is one of several.
+    if (dh_widget_kind(target) == TREE) {
+        if (button != 1) { return 0; }
+        return dh_tree_press(target, _dh_ptr_x, _dh_ptr_y, _dh_mods);
+    }
     if (dh_text_editable(target) == 1) { return dh_text_press_at(target, _dh_ptr_x, _dh_clicks); }
     if (dh_widget_kind(target) == COMBO) { return dh_combo_toggle(target); }
     var lst = dh__up_to(target, LIST);
@@ -928,23 +948,39 @@ fn dh__key_acts(w, sym, mods): i64 {
         if (dh_widget_sel(w) != before) { dh_emit(w, DH_EV_CHANGE); }
         return moved;
     }
+    if (kind == TREE) {
+        if ((mods & (DH_MOD_CTRL | DH_MOD_ALT | DH_MOD_SUPER)) != 0) { return 0; }
+        if (dh_key_is_activate(sym) == 0) { return dh_tree_key(w, sym, mods); }
+        var on: i64[1];
+        if (dh__tree_on(dh_tree_state(w), &on) == DH_TREE_NONE) { return 0; }
+        dh_emit(w, ACTIVATE);
+        return 1;
+    }
     return 0;
 }
 
 # Scrolls by `dy` px the nearest container from `w` up that can go that way. 1 = one did.
 fn dh__scrolled(w, dy): i64 {
     while (w != 0) {
-        if (dh_scroll_by(w, dy) != 0) { return 1; }
+        if (dh_widget_kind(w) == TREE && (_dh_mods & DH_MOD_SHIFT) != 0) {
+            if (dh_tree_scroll_by(w, dy, 0) != 0) { return 1; }
+        } elif (dh_scroll_by(w, dy) != 0) { return 1; }
         w = dh_widget_parent(w);
     }
     return 0;
 }
 
 # @public — scroll `w` by `dy` px down its content, as far as that goes (0.13.1). How far it went: 0 for a widget
-# that does not scroll — any but a vertical LIST, a GRID, or a BOX with DH_FLAG_SCROLLS.
+# that does not scroll — any but a vertical LIST, a GRID, a TREE, or a BOX with DH_FLAG_SCROLLS.
 fn dh_scroll_by(w, dy): i64 {
     if (w == 0) { return 0; }
     var kind = dh_widget_kind(w);
+    if (kind == TREE) {
+        # How far a TREE is scrolled is in the app's record.
+        var was = dh_tree_scroll_y(dh_tree_state(w));
+        dh_tree_scroll_by(w, 0, dy);
+        return dh_tree_scroll_y(dh_tree_state(w)) - was;
+    }
     var from = dh_widget_scroll_y(w);
     if (kind == LIST) {
         if (dh_list_horizontal(w) == 1) { return 0; }

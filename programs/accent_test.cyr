@@ -1,8 +1,8 @@
 # programs/accent_test.cyr — RUN test: the accent is where the keys go, and nowhere else (0.15.0).
 #
-# One window with a list, a grid, two fields, a button, a box to choose from and a bar. In each of the four themes, for
-# each thing that can have the keys: all of the accent is inside that one. With the keyboard in another window there is
-# none at all. And the bar of a marked row, on every ground a row can have.
+# One window with a list, a grid, a tree, two fields, a button, a box to choose from and a bar. In each of the four
+# themes, for each thing that can have the keys: all of the accent is inside that one. With the keyboard in another
+# window there is none at all. And the bar of a marked row, on every ground a row can have.
 # Exit code = failed checks.
 
 include "src/lib.cyr"
@@ -71,6 +71,14 @@ var g_picked = 0;
 var g_bar = 0;
 var g_button = 0;
 var g_box = 0;
+var g_tree = 0;
+
+fn node(ctx, i, out): i64 {
+    store64(out + DH_TN_ID, i);
+    store64(out + DH_TN_DEPTH, i);
+    return i < 3;
+}
+fn name(ctx, i): i64 { return "MM"; }
 
 fn build(): i64 {
     g_surf = dh_surface_new(W, H);
@@ -96,6 +104,13 @@ fn build(): i64 {
     g_button = put(root, dh_widget_new(BUTTON), 0, 160, 100, 20);
     dh_widget_set_text(g_button, "MMMM");
     g_box = put(root, dh_combo_new(0, 0), 120, 160, 100, 20);
+    # Two of its nodes are chosen, and the keys are on a third one.
+    var st = dh_tree_state_new(&node, &name, 0, 1);
+    dh_tree_select(st, 0);
+    dh_tree_select_add(st, 1);
+    dh_tree_select_toggle(st, 2);
+    dh_tree_select_toggle(st, 2);
+    g_tree = put(root, dh_tree_new(st, 20), 240, 200, 100, 60);
     dh_surface_set_root(g_surf, root);
     dh_layout_apply(root, W, H);
     return root;
@@ -126,6 +141,7 @@ fn t_where(): i64 {
     only(g_grid, "the grid");
     only(g_field, "the field");
     only(g_picked, "the field with a selection");
+    only(g_tree, "the tree");
     # The chosen row and cell without the keys stay to be seen.
     dh_focus_set(g_field);
     sds = dh_surface_render(g_surf, 0);

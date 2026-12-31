@@ -5,6 +5,46 @@ All notable changes to dhancha are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.16.0] - 2026-12-31 — a tree of nodes that open and close
+
+TREE, for the scene of salai, whose panel is an egui tree until now, and for the folders of crab.
+
+### Added
+
+- **`dh_tree_state_new(node, name, ctx, open)`**: the record an app keeps. In it are which nodes are open, which are chosen,
+  and how far it is scrolled. So an app that makes its widgets anew for every frame loses nothing with the frame. `open` says
+  how nodes begin: 1 for a scene, 0 for folders.
+- **`dh_tree_new(record, row_h)`**: the widget that shows it. It asks two functions of the app for its nodes, a flat list in
+  tree order with a number and a depth for each. The number is the app's own, and any is allowed, 0 and -1 too.
+- **The mouse**: an arrow opens and closes. A click on the rest of a row chooses one, with Shift it adds one, with Ctrl it adds
+  one or takes it away. The wheel scrolls down, and with Shift sideways. The other buttons are the app's, for a menu.
+- **The keys**: Up, Down, Page Up, Page Down, Home and End; Right opens and goes in, Left closes and goes out. With Shift they
+  add. Enter and Space are ACTIVATE.
+- **`dh_tree_event(w, ev, id)`**: which node an event is for, and whether it is on the arrow or the name. It answers for a
+  dragged node and for the one it is dropped on, too.
+- **`DH_EV_TOGGLE`**: the user opened or closed a node. An app that reads a folder when it is wanted reads it then. Until it
+  has, `DH_TN_BRANCH` gives a folder its arrow.
+- `dh_tree_reveal` opens what is above the node chosen last and scrolls to it. `dh_tree_forget` is for a node that is gone and
+  `dh_tree_reset` for other nodes. A hint is shown while there is no node.
+
+### Changed
+
+- **A double click is found by the widget's key, if it has one.** It was by its address, which in a frame arena is another
+  widget's by the second press.
+
+### Worth knowing
+
+- **A frame costs the heap 0 B**, with widgets that are kept and with ones made anew, and the arena holds as much for five
+  thousand folders as for ten. A row is no widget: only rows in view are drawn, and only their names are asked for.
+- ⚠ **Every node of the list is still asked for its number and depth in each frame.** Measured with a window of 300 x 600 and
+  the system font: 1.56 ms a frame for 20 nodes, 1.70 for a thousand, 2.30 for ten thousand, 7.1 for a hundred thousand.
+- ⚠ In a frame arena a tree needs a key, or it loses the focus and a click with the frame.
+- A widget is 392 B as before, and no dep moves. abacus, crab, puka and settle pass their suites on this release as on their
+  own, and build for AGNOS. A tree has not run there.
+- `programs/tree_test.cyr` is new, 324 checks: as salai's panel, as crab's folders, and next to a slow second copy of the rules
+  on 150 trees made at random. Of 59 faults put in on purpose it misses one, another order in a hash table that changes
+  no answer.
+
 ## [0.15.0] - 2026-12-29 — the accent is where the keys go
 
 The desktop's rule (aethersafha, 2026-12-26): the accent marks where the keys go, and nothing else.

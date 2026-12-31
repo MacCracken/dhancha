@@ -1,0 +1,1264 @@
+# programs/tree_test.cyr — RUN test for the TREE (0.16.0): nodes that open and close, of which several can be chosen.
+#
+# Twice, for its first two uses. The scene of an editor, as salai's hierarchy panel has it: widgets that are kept, every
+# node open, a choice of several. The folders of a file manager, as crab wants them: widgets made anew in a frame arena
+# for every frame, every node closed, and what is below one read when it is opened.
+# And against a slow second copy of the rules, on trees and sets made at random.
+# Exit code = failed checks.
+
+include "src/lib.cyr"
+
+var g_fails = 0;
+var g_checks = 0;
+
+fn say(s): i64 { return print(s, strlen(s)); }
+
+fn check(got, want, what): i64 {
+    g_checks = g_checks + 1;
+    if (got == want) { return 0; }
+    g_fails = g_fails + 1;
+    say("  tree_test: ");
+    say(what);
+    say(": got ");
+    fmt_int(got);
+    say(" want ");
+    fmt_int(want);
+    say("\n");
+    return 1;
+}
+
+# ---- a list of nodes ------------------------------------------------------------------------
+# Records of { id, depth, branch, name }. `g_named` counts how often a name was asked for, `g_asked` how often a node.
+
+var g_nodes = 0;
+var g_n = 0;
+var g_named = 0;
+var g_asked = 0;
+var g_buf: i64[32];
+
+fn node(ctx, i, out): i64 {
+    g_asked = g_asked + 1;
+    if (ctx != 77) { return 0; }
+    if (i >= g_n) { return 0; }
+    var p = g_nodes + i * 32;
+    store64(out + DH_TN_ID, load64(p));
+    store64(out + DH_TN_DEPTH, load64(p + 8));
+    store64(out + DH_TN_BRANCH, load64(p + 16));
+    return 1;
+}
+
+# ⛔ One buffer for all, and spoilt at once by the next call: what the head of tree.cyr allows.
+fn name(ctx, i): i64 {
+    g_named = g_named + 1;
+    memset(&g_buf, 0, 256);
+    memcpy(&g_buf, load64(g_nodes + i * 32 + 24), strlen(load64(g_nodes + i * 32 + 24)));
+    return &g_buf;
+}
+
+fn put(id, depth, branch, text): i64 {
+    var p = g_nodes + g_n * 32;
+    store64(p, id);
+    store64(p + 8, depth);
+    store64(p + 16, branch);
+    store64(p + 24, text);
+    g_n = g_n + 1;
+    return id;
+}
+
+# Puts a node at place `at`, and moves the ones there down.
+fn insert(at, id, depth, branch, text): i64 {
+    put(0, 0, 0, 0);
+    var i = g_n - 1;
+    while (i > at) { memcpy(g_nodes + i * 32, g_nodes + i * 32 - 32, 32); i = i - 1; }
+    var n = g_n;
+    g_n = at;
+    put(id, depth, branch, text);
+    g_n = n;
+    return id;
+}
+
+# ---- a window with one tree -----------------------------------------------------------------
+
+var W = 240;
+var H = 160;
+var TX = 10;                           # the tree's box: 200 x 100 at (10, 20), five rows of 20 px
+var TY = 20;
+var ROW = 20;
+
+var g_surf = 0;
+var g_root = 0;
+var g_tree = 0;
+var g_st = 0;
+var g_sds = 0;
+
+# What the tree's handler heard last of each kind, and how often.
+var g_changes = 0;
+var g_toggles = 0;
+var g_toggled = 0;
+var g_toggled_on = 0;
+var g_acts = 0;
+var g_part = 0;
+var g_on = 0;
+var g_menu = 0;
+var g_clicks = 0;
+var g_dragged = 0;
+var g_dropped = 0;
+var g_drops = 0;
+var g_take = 0;                        # 1: the handler takes every press itself
+
+fn on_tree(w, ev): i64 {
+    var kind = dh_event_kind(ev);
+    var id: i64[1];
+    id[0] = 0 - 999;
+    if (kind == DH_EV_CHANGE) { g_changes = g_changes + 1; g_part = dh_tree_event(w, ev, &id); g_on = id[0]; }
+    if (kind == DH_EV_TOGGLE) {
+        g_toggles = g_toggles + 1;
+        g_part = dh_tree_event(w, ev, &id);
+        g_toggled = id[0];
+        g_toggled_on = dh_event_b(ev);
+    }
+    if (kind == ACTIVATE) {
+        g_acts = g_acts + 1;
+        g_part = dh_tree_event(w, ev, &id);
+        g_on = id[0];
+        g_clicks = dh_click_count();
+    }
+    if (kind == POINTER_BTN) {
+        if (dh_event_b(ev) == 1) {
+            if (dh_event_a(ev) == 2) { if (dh_tree_event(w, ev, &id) == DH_TREE_NAME) { g_menu = id[0]; } }
+            if (g_take == 1) { return 1; }
+        }
+    }
+    if (kind == DRAG_START) { dh_tree_event(w, ev, &id); g_dragged = id[0]; }
+    if (kind == DRAG_DROP) { g_drops = g_drops + 1; g_part = dh_tree_event(w, ev, &id); g_dropped = id[0]; }
+    return 0;
+}
+
+# The window. In a frame arena this is a new one each time.
+fn window(): i64 {
+    g_root = dh_widget_new(WINDOW);
+    dh_widget_set_layout(g_root, NONE);
+    dh_widget_set_bg(g_root, dh_theme_bg());
+    g_tree = dh_tree_new(g_st, ROW);
+    dh_widget_set_key(g_tree, 5);
+    dh_widget_set_handler(g_tree, &on_tree);
+    dh_widget_set_pref(g_tree, 200, 100);
+    dh_widget_set_offset(g_tree, TX, TY);
+    dh_widget_add_child(g_root, g_tree);
+    dh_surface_set_root(g_surf, g_root);
+    return g_root;
+}
+
+fn show(): i64 {
+    dh_layout_apply(g_root, W, H);
+    g_sds = dh_surface_render(g_surf, 0);
+    return g_sds;
+}
+
+fn send(kind, a, b): i64 {
+    var store: i64[7];
+    var ev = dh_event_init(&store, kind);
+    dh_event_set_payload(ev, a, b);
+    dh_dispatch(g_root, ev);
+    return dh_event_consumed(ev);
+}
+
+fn at(x, y): i64 { return send(POINTER_MOVE, TX + x, TY + y); }
+
+# A click with the left button at (x, y) of the tree, and a frame.
+fn click(x, y): i64 {
+    at(x, y);
+    send(POINTER_BTN, 1, 1);
+    send(POINTER_BTN, 1, 0);
+    return show();
+}
+# On the arrow and on the name of a row that is `depth` deep.
+fn arrow(row, depth): i64 { return click(depth * 16 + 8, row * ROW + 10); }
+fn pick(row, depth): i64 { return click(depth * 16 + 20, row * ROW + 10); }
+
+fn key(sym, mods): i64 {
+    var used = send(KEY, sym, mods);
+    show();
+    return used;
+}
+
+# The nodes in view, from the top: how many there are, and whether `i` is `id`.
+fn in_view(): i64 {
+    var n = 0;
+    var id: i64[1];
+    while (n < 5) {
+        if (dh_tree_at(g_tree, TX + 199, TY + n * ROW + 10, &id) == DH_TREE_NONE) { return n; }
+        n = n + 1;
+    }
+    return n;
+}
+fn row_id(row): i64 {
+    var id: i64[1];
+    id[0] = 0 - 999;
+    dh_tree_at(g_tree, TX + 199, TY + row * ROW + 10, &id);
+    return id[0];
+}
+
+# Pixels of `color` in a part of the tree's box.
+fn count(x0, y0, x1, y1, color): i64 {
+    var n = 0;
+    var y = TY + y0;
+    while (y < TY + y1) {
+        var x = TX + x0;
+        while (x < TX + x1) { if (sd_surface_pixel_at(g_sds, x, y) == color) { n = n + 1; } x = x + 1; }
+        y = y + 1;
+    }
+    return n;
+}
+fn row_count(row, color): i64 { return count(0, row * ROW, 200, row * ROW + ROW, color); }
+
+fn forget_heard(): i64 {
+    g_changes = 0; g_toggles = 0; g_acts = 0; g_menu = 0; g_clicks = 0; g_drops = 0;
+    g_part = 0 - 1; g_on = 0 - 999; g_toggled = 0 - 999; g_dragged = 0 - 999; g_dropped = 0 - 999;
+    return 0;
+}
+
+# ---- a scene: kept widgets, all open --------------------------------------------------------
+# The ids are what a game engine hands out: the first entity is 0, and one that was used again has a generation above
+# it.
+
+var A = 0;
+var A1 = -1;
+var A11 = 0x500000001;
+var A2 = 7;
+var B = 0x7FFFFFFFFFFFFFFF;
+
+fn scene(): i64 {
+    g_n = 0;
+    put(A, 0, 0, "a");
+    put(A1, 1, 0, "a1");
+    put(A11, 2, 0, "a11");
+    put(A2, 1, 0, "a2");
+    put(B, 0, 0, "b");
+    g_st = dh_tree_state_new(&node, &name, 77, 1);
+    dh_reset_input();
+    dh_mods_set(0);
+    window();
+    show();
+    return forget_heard();
+}
+
+fn t_open(): i64 {
+    scene();
+    check(in_view(), 5, "every node has a row");
+    check(row_id(0) == A, 1, "a");
+    check(row_id(1) == A1, 1, "a1");
+    check(row_id(2) == A11, 1, "a11");
+    check(row_id(3) == A2, 1, "a2");
+    check(row_id(4) == B, 1, "b");
+    arrow(1, 1);
+    check(in_view(), 4, "a1 closed");
+    check(row_id(1) == A1, 1, "a1 itself is still there");
+    check(row_id(2) == A2, 1, "and a2 follows it");
+    check(g_toggles, 1, "it was said");
+    check(g_toggled == A1, 1, "of which");
+    check(g_toggled_on, 0, "that it closed");
+    check(g_part, DH_TREE_ARROW, "a click on an arrow is one on an arrow");
+    check(g_changes, 0, "an arrow chooses nothing");
+    check(dh_tree_selected_count(g_st), 0, "nothing");
+    check(dh_tree_is_open(g_st, A1), 0, "the record knows");
+    check(dh_tree_is_open(g_st, A), 1, "of that one only");
+    arrow(0, 0);
+    check(in_view(), 2, "a closed");
+    check(row_id(1) == B, 1, "b follows");
+    arrow(0, 0);
+    check(in_view(), 4, "a opened, and a1 is as it was");
+    check(g_toggled_on, 1, "it was said that it opened");
+    arrow(1, 1);
+    check(in_view(), 5, "all of it");
+    # The arrow of a leaf is not there, and its place is one on the row.
+    arrow(4, 0);
+    check(g_toggles, 4, "b has no arrow");
+    check(dh_tree_is_selected(g_st, B), 1, "a click there chooses it");
+    # To the left of an arrow, too
+    click(3, 2 * ROW + 10);
+    check(dh_tree_is_selected(g_st, A11), 1, "beside the indent");
+    # The app's own hand makes no event.
+    forget_heard();
+    dh_tree_open(g_st, A, 0);
+    show();
+    check(in_view(), 2, "closed by the app");
+    check(g_toggles, 0, "in silence");
+    dh_tree_open(g_st, A, 0);
+    dh_tree_open(g_st, A, 1);
+    dh_tree_open(g_st, A, 1);
+    show();
+    check(in_view(), 5, "and opened");
+    return 0;
+}
+
+# As salai's panel: a click chooses one, with Shift it adds one, with Ctrl it adds one or takes it away.
+fn t_choose(): i64 {
+    scene();
+    pick(0, 0);
+    check(g_changes, 1, "a change");
+    check(g_part, DH_TREE_NAME, "on a name");
+    check(g_on == A, 1, "of a");
+    check(dh_tree_selected_count(g_st), 1, "one is chosen");
+    check(dh_tree_selected_at(g_st, 0) == A, 1, "a");
+    pick(0, 0);
+    check(g_changes, 1, "the same again is no change");
+    dh_mods_set(DH_MOD_SHIFT);
+    pick(4, 0);
+    check(dh_tree_selected_count(g_st), 2, "two");
+    check(dh_tree_selected_at(g_st, 0) == A, 1, "the first one stays the first");
+    check(dh_tree_selected_at(g_st, 1) == B, 1, "then b");
+    pick(4, 0);
+    check(dh_tree_selected_count(g_st), 2, "with Shift nothing goes");
+    dh_mods_set(DH_MOD_CTRL);
+    pick(0, 0);
+    check(dh_tree_selected_count(g_st), 1, "with Ctrl it does");
+    check(dh_tree_selected_at(g_st, 0) == B, 1, "b is the first now");
+    pick(0, 0);
+    check(dh_tree_selected_at(g_st, 1) == A, 1, "and it comes back, as the last");
+    dh_mods_set(DH_MOD_CTRL | DH_MOD_SHIFT);
+    pick(0, 0);
+    check(dh_tree_selected_count(g_st), 2, "Shift goes first");
+    dh_mods_set(0);
+    pick(1, 1);
+    check(dh_tree_selected_count(g_st), 1, "a click alone chooses one alone");
+    check(dh_tree_is_selected(g_st, A1), 1, "a1");
+    check(dh_tree_is_selected(g_st, A), 0, "not a");
+    # One of several, clicked: it alone.
+    dh_tree_select_add(g_st, A);
+    var before = g_changes;
+    pick(1, 1);
+    check(dh_tree_selected_count(g_st), 1, "one of two, alone");
+    check(g_changes, before + 1, "which is a change");
+    # What is chosen stays so below a closed node.
+    pick(2, 2);
+    arrow(0, 0);
+    check(dh_tree_is_selected(g_st, A11), 1, "chosen, and not to be seen");
+    dh_tree_deselect(g_st);
+    check(dh_tree_selected_count(g_st), 0, "none");
+    check(dh_tree_selected_at(g_st, 0), 0, "so there is no first");
+    check(dh_tree_selected_at(g_st, 0 - 1), 0, "nor one before it");
+    # Below the last row there is nothing to choose.
+    dh_tree_select(g_st, B);
+    forget_heard();
+    click(50, 90);
+    check(dh_tree_is_selected(g_st, B), 1, "a click below the rows changes nothing");
+    check(g_acts, 1, "a click it is");
+    check(g_part, DH_TREE_NONE, "on no node");
+    # A handler that takes the press has it.
+    g_take = 1;
+    pick(0, 0);
+    g_take = 0;
+    check(dh_tree_is_selected(g_st, B), 1, "taken by the app");
+    return 0;
+}
+
+fn t_events(): i64 {
+    scene();
+    pick(3, 1);
+    check(g_acts, 1, "a click");
+    check(g_part, DH_TREE_NAME, "on a name");
+    check(g_on == A2, 1, "of a2");
+    check(dh_focus_get() == g_tree, 1, "the keys go to the tree");
+    # Pressed on one row and let go on another: on none.
+    at(60, 10);
+    send(POINTER_BTN, 1, 1);
+    at(60, 50);
+    forget_heard();
+    send(POINTER_BTN, 1, 0);
+    check(g_acts, 1, "a click on the tree");
+    check(g_part, DH_TREE_NONE, "and on no node of it");
+    # From an arrow to the name beside it
+    at(8, 10);
+    send(POINTER_BTN, 1, 1);
+    show();
+    at(60, 10);
+    send(POINTER_BTN, 1, 0);
+    check(g_part, DH_TREE_NONE, "nor from an arrow to a name");
+    dh_tree_open(g_st, A, 1);
+    show();
+    # The other button is the app's: it neither chooses nor closes.
+    dh_tree_select(g_st, B);
+    dh_tree_select_add(g_st, A2);
+    forget_heard();
+    at(60, 70);
+    send(POINTER_BTN, 2, 1);
+    check(g_menu == A2, 1, "a menu for a2");
+    check(dh_tree_selected_count(g_st), 2, "which is one of two still");
+    send(POINTER_BTN, 2, 0);
+    at(8, 10);
+    send(POINTER_BTN, 2, 1);
+    send(POINTER_BTN, 2, 0);
+    check(g_toggles + g_changes, 0, "and on an arrow it is nothing");
+    # Two presses are a double click on one node only.
+    dh_input_time(1000);
+    pick(0, 0);
+    dh_input_time(1100);
+    pick(0, 0);
+    check(g_clicks, 2, "a double click");
+    dh_input_time(1200);
+    pick(4, 0);
+    check(g_clicks, 1, "another node is another click");
+    dh_input_time(1300);
+    arrow(0, 0);
+    dh_input_time(1400);
+    pick(0, 0);
+    check(g_clicks, 1, "and so is its arrow");
+    dh_input_time(0);
+    # A node dropped on another one: which, and on which.
+    dh_tree_open(g_st, A, 1);
+    dh_widget_set_draggable(g_tree, 1);
+    dh_widget_set_drop_target(g_tree, 1);
+    show();
+    forget_heard();
+    at(60, 38);
+    send(POINTER_BTN, 1, 1);
+    at(60, 48);
+    check(g_dragged == A1, 1, "a1 is dragged, though the pointer is on a11 by now");
+    at(60, 90);
+    send(POINTER_BTN, 1, 0);
+    check(g_drops, 1, "dropped");
+    check(g_dropped == B, 1, "on b");
+    check(g_acts, 0, "which is no click");
+    # Closing the last branch brings another row under the pointer: that one was not clicked.
+    scene();
+    dh_widget_set_pref(g_tree, 200, 40);
+    dh_tree_scroll_by(g_tree, 0, 1000);
+    show();
+    dh_tree_scroll_by(g_tree, 0, 1000);
+    show();
+    check(row_id(0) == A2, 1, "the last two rows");
+    g_n = 4;
+    dh_tree_open(g_st, A1, 1);
+    show();
+    check(row_id(0) == A11, 1, "a11 and a2");
+    dh_tree_scroll_by(g_tree, 0, 0 - 20);
+    show();
+    check(row_id(0) == A1, 1, "a1 is on top");
+    forget_heard();
+    at(24, 10);
+    send(POINTER_BTN, 1, 1);
+    show();
+    check(dh_tree_is_open(g_st, A1), 0, "closed");
+    check(row_id(0) == A1, 1, "and here it stays, as there is one below");
+    send(POINTER_BTN, 1, 0);
+    check(g_part, DH_TREE_ARROW, "a click on its arrow");
+    dh_tree_open(g_st, A1, 1);
+    g_n = 3;
+    show();
+    dh_tree_scroll_by(g_tree, 0, 1000);
+    show();
+    check(row_id(0) == A1, 1, "a1 with only a11 below");
+    forget_heard();
+    at(24, 10);
+    send(POINTER_BTN, 1, 1);
+    show();
+    check(row_id(0) == A, 1, "now a is under the pointer");
+    send(POINTER_BTN, 1, 0);
+    check(g_part, DH_TREE_NONE, "and it was not clicked");
+    # No tree, no answer.
+    var id: i64[1];
+    check(dh_tree_at(g_root, 50, 50, &id), DH_TREE_NONE, "a window is no tree");
+    check(dh_tree_at(0, 50, 50, &id), DH_TREE_NONE, "nor is nothing");
+    check(dh_tree_state(g_root), 0, "and has no record");
+    return 0;
+}
+
+# ---- the keys -------------------------------------------------------------------------------
+
+fn only(id, what): i64 {
+    check(dh_tree_selected_count(g_st), 1, what);
+    return check(dh_tree_is_selected(g_st, id), 1, what);
+}
+
+fn t_keys(): i64 {
+    scene();
+    dh_focus_set(g_tree);
+    check(send(KEY, DH_KEY_ENTER, 0), 0, "Enter with no node is the app's");
+    key(DH_KEY_DOWN, 0);
+    only(A, "from nowhere to the first");
+    key(DH_KEY_DOWN, 0);
+    only(A1, "Down");
+    check(g_changes, 2, "each a change");
+    key(DH_KEY_UP, 0);
+    key(DH_KEY_UP, 0);
+    only(A, "Up stops at the top");
+    check(g_changes, 3, "and is no change there");
+    key(DH_KEY_END, 0);
+    only(B, "End");
+    key(DH_KEY_DOWN, 0);
+    only(B, "Down stops at the end");
+    key(DH_KEY_LEFT, 0);
+    only(B, "Left on a node at the top");
+    key(DH_KEY_RIGHT, 0);
+    only(B, "Right on a leaf, whatever follows it");
+    key(DH_KEY_HOME, 0);
+    only(A, "Home");
+    key(DH_KEY_RIGHT, 0);
+    only(A1, "Right into an open node");
+    key(DH_KEY_RIGHT, 0);
+    only(A11, "and further");
+    key(DH_KEY_LEFT, 0);
+    only(A1, "Left out of it");
+    check(g_toggles, 0, "nothing closed yet");
+    key(DH_KEY_LEFT, 0);
+    check(g_toggles, 1, "Left closes it");
+    check(dh_tree_is_open(g_st, A1), 0, "a1");
+    only(A1, "and stays");
+    key(DH_KEY_LEFT, 0);
+    only(A, "then it goes up");
+    key(DH_KEY_DOWN, 0);
+    key(DH_KEY_RIGHT, 0);
+    check(dh_tree_is_open(g_st, A1), 1, "Right opens it");
+    only(A1, "and stays too");
+    key(DH_KEY_DOWN, 0);
+    key(DH_KEY_DOWN, 0);
+    only(A2, "a2");
+    key(DH_KEY_RIGHT, 0);
+    only(A2, "Right on a leaf with a node after it");
+    key(DH_KEY_LEFT, 0);
+    only(A, "Left from the last child, past its sibling's");
+    # With Shift they add.
+    key(DH_KEY_DOWN, DH_MOD_SHIFT);
+    key(DH_KEY_DOWN, DH_MOD_SHIFT);
+    check(dh_tree_selected_count(g_st), 3, "three");
+    check(dh_tree_selected_at(g_st, 0) == A, 1, "a first");
+    check(dh_tree_selected_at(g_st, 2) == A11, 1, "a11 last");
+    # Whose they are not
+    check(key(DH_KEY_DOWN, DH_MOD_CTRL), 0, "Ctrl+Down is the app's");
+    check(key(DH_KEY_DELETE, 0), 0, "Delete too");
+    check(key(DH_KEY_INSERT, 0), 0, "and Insert");
+    check(key(120, 0), 0, "and an x");
+    check(key(DH_KEY_F1, 0), 0, "and F1");
+    check(dh_tree_selected_count(g_st), 3, "nothing changed");
+    # Enter and Space: the node the keys are on.
+    forget_heard();
+    check(key(DH_KEY_ENTER, 0), 1, "Enter");
+    check(g_acts, 1, "is an ACTIVATE");
+    check(g_part, DH_TREE_NAME, "on a name");
+    check(g_on == A11, 1, "of a11");
+    check(key(DH_KEY_SPACE, 0), 1, "Space");
+    check(g_acts, 2, "as well");
+    # ⛔ A node that is not to be seen: the keys go on from the closed one it is below, and that is what Enter is for.
+    dh_tree_open(g_st, A, 0);
+    show();
+    forget_heard();
+    key(DH_KEY_ENTER, 0);
+    check(g_on == A, 1, "Enter on a, which hides a11");
+    key(DH_KEY_DOWN, 0);
+    only(B, "Down from there is b");
+    dh_tree_open(g_st, A, 1);
+    dh_tree_select(g_st, A11);
+    dh_tree_open(g_st, A1, 0);
+    show();
+    key(DH_KEY_UP, 0);
+    only(A, "and Up from a1 is a");
+    # A node that is gone
+    dh_tree_select(g_st, 12345);
+    check(send(KEY, DH_KEY_ENTER, 0), 0, "Enter on a node that is no longer there");
+    key(DH_KEY_END, 0);
+    only(B, "End from nowhere");
+    # No node at all
+    g_n = 0;
+    show();
+    check(key(DH_KEY_DOWN, 0), 1, "a key in an empty tree");
+    only(B, "does nothing");
+    return 0;
+}
+
+# ---- far down and to the side ---------------------------------------------------------------
+
+fn t_scroll(): i64 {
+    scene();
+    g_n = 0;
+    var i = 0;
+    while (i < 30) { put(100 + i, 0, 0, "row"); i = i + 1; }
+    show();
+    check(row_id(0), 100, "at the top");
+    check(dh_tree_content_h(g_tree), 600, "thirty rows");
+    at(50, 50);
+    check(send(POINTER_SCROLL, 0 - 1, 0), 1, "the wheel");
+    check(dh_tree_scroll_y(g_st), 48, "one step");
+    # ⛔ Until the next frame a press is for what is on the screen.
+    check(row_id(0), 100, "not drawn yet");
+    show();
+    check(row_id(0), 102, "two rows and a part further");
+    var id: i64[1];
+    check(dh_tree_at(g_tree, TX + 50, TY, &id), DH_TREE_NAME, "the part of a row at the top");
+    check(id[0], 102, "is that row's");
+    dh_tree_at(g_tree, TX + 50, TY + 12, &id);
+    check(id[0], 103, "which ends after 12 px");
+    dh_tree_at(g_tree, TX + 50, TY + 99, &id);
+    check(id[0], 107, "and at the bottom the last one in view");
+    check(dh_tree_at(g_tree, TX + 50, TY + 100, &id), DH_TREE_NONE, "below the box there is none");
+    check(dh_tree_at(g_tree, TX + 50, TY - 1, &id), DH_TREE_NONE, "nor above it");
+    check(dh_tree_at(g_tree, TX - 1, TY + 50, &id), DH_TREE_NONE, "nor to the left");
+    check(dh_tree_at(g_tree, TX + 200, TY + 50, &id), DH_TREE_NONE, "nor to the right");
+    send(POINTER_SCROLL, 0 - 100, 0);
+    show();
+    check(dh_tree_scroll_y(g_st), 500, "it stops at the end");
+    check(row_id(4), 129, "with the last row at the bottom");
+    check(send(POINTER_SCROLL, 0 - 1, 0), 0, "and then the wheel is somebody else's");
+    # Fewer rows: it comes back.
+    g_n = 7;
+    show();
+    check(dh_tree_scroll_y(g_st), 40, "seven rows");
+    check(row_id(4), 106, "the last one at the bottom");
+    g_n = 3;
+    show();
+    check(dh_tree_scroll_y(g_st), 0, "three");
+    # The keys take the view along, no further than they must.
+    g_n = 30;
+    dh_focus_set(g_tree);
+    dh_tree_select(g_st, 100);
+    show();
+    i = 0;
+    while (i < 4) { key(DH_KEY_DOWN, 0); i = i + 1; }
+    check(dh_tree_scroll_y(g_st), 0, "in view, no scroll");
+    key(DH_KEY_DOWN, 0);
+    check(dh_tree_scroll_y(g_st), 20, "one row down");
+    key(DH_KEY_PGDN, 0);
+    only(110, "a page");
+    check(dh_tree_scroll_y(g_st), 120, "at the bottom");
+    key(DH_KEY_UP, 0);
+    check(dh_tree_scroll_y(g_st), 120, "Up, still in view");
+    key(DH_KEY_PGUP, 0);
+    only(104, "a page up");
+    check(dh_tree_scroll_y(g_st), 80, "at the top");
+    # The wheel may leave the keys' node behind; the next key goes back to it.
+    send(POINTER_SCROLL, 0 - 100, 0);
+    show();
+    check(dh_tree_scroll_y(g_st), 500, "away");
+    key(DH_KEY_DOWN, 0);
+    check(dh_tree_scroll_y(g_st), 100, "and back");
+    check(row_id(0), 105, "at its row");
+
+    # Sideways: deep nesting and long names do not make the box wider.
+    g_n = 0;
+    i = 0;
+    while (i < 12) { put(200 + i, i, 0, "a name of 24 characters!"); i = i + 1; }
+    dh_tree_reset(g_st);
+    show();
+    check(dh_tree_scroll_x(g_st), 0, "from the left");
+    dh_mods_set(DH_MOD_SHIFT);
+    check(send(POINTER_SCROLL, 0 - 1, 0), 1, "the wheel with Shift");
+    show();
+    check(dh_tree_scroll_x(g_st), 48, "goes to the right");
+    check(dh_tree_scroll_y(g_st), 0, "and not down");
+    # Five rows in view, the last one four deep: 64 + 16 + 24 * 9 + 2 * 3 = 302 px in a box of 200.
+    send(POINTER_SCROLL, 0 - 9, 0);
+    show();
+    check(dh_tree_scroll_x(g_st), 102, "as far as the widest one in view");
+    check(dh_tree_at(g_tree, TX + 0, TY + 90, &id), DH_TREE_NAME, "its arrow is out of view");
+    send(POINTER_SCROLL, 1, 0);
+    show();
+    dh_mods_set(0);
+    check(dh_tree_scroll_x(g_st), 54, "back a bit");
+    check(dh_tree_at(g_tree, TX + 64 - 54, TY + 90, &id), DH_TREE_ARROW, "the arrow is where it is seen");
+    check(dh_tree_at(g_tree, TX + 64 - 54 + 15, TY + 90, &id), DH_TREE_ARROW, "all of it");
+    check(dh_tree_at(g_tree, TX + 64 - 54 + 16, TY + 90, &id), DH_TREE_NAME, "up to the name");
+    check(dh_tree_at(g_tree, TX + 64 - 54 - 1, TY + 90, &id), DH_TREE_NAME, "and before it");
+    # A node far in is brought into view with its arrow.
+    dh_tree_select(g_st, 211);
+    check(dh_tree_reveal(g_st), DHANCHA_OK, "show the last one");
+    show();
+    check(row_id(4), 211, "it is at the bottom");
+    check(dh_tree_scroll_x(g_st), 176, "and its arrow at the left, as the name is too long for both");
+    dh_tree_select(g_st, 200);
+    dh_tree_reveal(g_st);
+    show();
+    check(dh_tree_scroll_x(g_st), 0, "the first one is at the left");
+    check(dh_tree_scroll_y(g_st), 0, "and at the top");
+    # Short names again: nothing stays scrolled out.
+    dh_tree_scroll_by(g_tree, 60, 0);
+    show();
+    check(dh_tree_scroll_x(g_st), 60, "scrolled");
+    g_n = 1;
+    store64(g_nodes + 24, "x");
+    show();
+    check(dh_tree_scroll_x(g_st), 0, "and back, as all of it fits");
+
+    # What is chosen elsewhere is shown: everything above it opens.
+    scene();
+    dh_tree_open(g_st, A, 0);
+    dh_tree_open(g_st, A1, 0);
+    show();
+    check(in_view(), 2, "two rows");
+    check(dh_tree_reveal(g_st) == DHANCHA_OK, 0, "none is chosen");
+    dh_tree_select(g_st, A11);
+    dh_tree_reveal(g_st);
+    show();
+    check(in_view(), 5, "all of them");
+    check(g_toggles, 0, "in silence: the app did it");
+    dh_tree_open(g_st, A1, 0);
+    dh_tree_select(g_st, A2);
+    dh_tree_reveal(g_st);
+    show();
+    check(in_view(), 4, "a1 is not above a2 and stays closed");
+    dh_tree_select(g_st, 999);
+    check(dh_tree_reveal(g_st) == DHANCHA_OK, 0, "a node that is not there");
+
+    # In something that scrolls: a tree that has nowhere to go passes the wheel on.
+    dh_reset_input();
+    g_root = dh_widget_new(BOX);
+    dh_widget_set_layout(g_root, BOX_V);
+    dh_widget_set_scrolls(g_root, 1);
+    g_tree = dh_tree_new(g_st, ROW);
+    dh_widget_set_pref(g_tree, 0, 150);
+    var more = dh_widget_new(BOX);
+    dh_widget_set_pref(more, 0, 300);
+    dh_widget_add_child(g_root, g_tree);
+    dh_widget_add_child(g_root, more);
+    dh_surface_set_root(g_surf, g_root);
+    show();
+    send(POINTER_MOVE, 50, 50);
+    check(send(POINTER_SCROLL, 0 - 1, 0), 1, "the wheel over a tree that fits");
+    check(dh_widget_scroll_y(g_root), 48, "is its parent's");
+    dh_widget_set_scrolls(g_root, 0);
+    dh_mods_set(DH_MOD_SHIFT);
+    check(send(POINTER_SCROLL, 0 - 1, 0), 0, "nor does it go sideways");
+    dh_mods_set(0);
+    return 0;
+}
+
+# ---- what it looks like ---------------------------------------------------------------------
+
+fn t_paint(): i64 {
+    scene();
+    var ink = dh_theme_ink();
+    var mute = dh_theme_mute();
+    var accent = dh_theme_accent();
+    var line = dh_theme_line();
+    # An arrow is a triangle of 25 px in the quiet ink: down when open, to the right when closed.
+    check(count(0, 0, 16, 20, mute), 25, "a's arrow");
+    check(count(3, 8, 12, 9, mute), 9, "open: its long side is on top");
+    check(count(16, 20, 32, 40, mute), 25, "a1's, one step in");
+    check(count(0, 40, 200, 60, mute), 0, "none for a leaf");
+    dh_tree_open(g_st, A, 0);
+    show();
+    check(count(0, 0, 16, 20, mute), 25, "closed");
+    check(count(5, 6, 6, 15, mute), 9, "its long side is at the left");
+    dh_tree_open(g_st, A, 1);
+    show();
+    # The names, each a step further in and behind its arrow
+    check(count(16, 0, 32, 20, ink) > 0, 1, "a's name");
+    check(count(0, 0, 16, 20, ink), 0, "not on the arrow");
+    check(count(0, 40, 48, 60, ink), 0, "a11 is two steps in");
+    check(count(48, 40, 80, 60, ink) > 0, 1, "and there");
+    # The name is drawn as a LABEL's is.
+    var tree_ink = row_count(2, ink);
+    var l = dh_widget_new(LABEL);
+    dh_widget_set_text(l, "a11");
+    dh_widget_set_pref(l, 60, ROW);
+    dh_widget_set_offset(l, TX, 130);
+    dh_widget_add_child(g_root, l);
+    show();
+    check(count(0, 110, 60, 130, ink), tree_ink, "like a label's");
+    var x = 0;
+    var same = 1;
+    while (x < 30) {
+        var y = 0;
+        while (y < ROW) {
+            var here = sd_surface_pixel_at(g_sds, TX + 48 + x, TY + 40 + y);
+            if (here != sd_surface_pixel_at(g_sds, TX + x, 130 + y)) { same = 0; }
+            y = y + 1;
+        }
+        x = x + 1;
+    }
+    check(same, 1, "pixel for pixel");
+    # What is chosen, with the keys and without them
+    dh_tree_select(g_st, A);
+    show();
+    check(count(0, 0, 200, 20, line) > 3800, 1, "without the keys a muted ground");
+    check(count(0, 0, W - TX, 100, accent), 0, "and no accent");
+    dh_focus_set(g_tree);
+    show();
+    check(row_count(0, accent) > 3800, 1, "with them the accent");
+    check(row_count(1, accent), 0, "on that row only");
+    check(row_count(0, mute), 0, "its arrow is not in the quiet ink");
+    check(count(0, 0, 16, 20, dh_theme_on_accent()), 25, "but in the one that is read there");
+    check(count(16, 0, 200, 20, dh_theme_on_accent()) > 0, 1, "and so is its name");
+    # Where the keys are, when what is chosen does not say it: a frame of 1 px.
+    dh_tree_select_toggle(g_st, A);
+    show();
+    check(row_count(0, accent), 2 * 200 + 2 * 18, "a frame around the node they are on");
+    dh_window_focus_set(0);
+    show();
+    check(row_count(0, accent), 0, "not in a window without them");
+    dh_window_focus_set(1);
+    dh_tree_select(g_st, A);
+    dh_tree_select_add(g_st, A1);
+    show();
+    check(count(100, 20, 200, 21, dh_theme_on_accent()), 100, "one of two has it in the other ink");
+    check(count(100, 0, 200, 1, dh_theme_on_accent()), 0, "and the other one has none");
+    # Below a closed node it is around that one.
+    dh_tree_select(g_st, A11);
+    dh_tree_open(g_st, A, 0);
+    show();
+    check(row_count(0, accent), 436, "around the one that hides it");
+    dh_tree_open(g_st, A, 1);
+
+    # Nothing outside of the box, scrolled any way.
+    scene();
+    g_n = 0;
+    var i = 0;
+    while (i < 20) { put(i, i / 2, 0, "MMMMMMMMMMMMMMMMMMMMMMMM"); i = i + 1; }
+    dh_widget_set_scrollbar(g_tree, 1);
+    dh_widget_set_padding(g_tree, 4);
+    dh_focus_set(g_tree);
+    dh_tree_select(g_st, 0);
+    i = 1;
+    while (i < 20) { dh_tree_select_add(g_st, i); i = i + 1; }
+    show();
+    dh_tree_scroll_by(g_tree, 30, 50);
+    show();
+    check(dh_tree_scroll_x(g_st), 30, "both ways");
+    check(dh_tree_scroll_y(g_st), 50, "at once");
+    var bg = dh_theme_bg();
+    check(count(0 - TX, 0 - TY, W - TX, 0, bg), W * TY, "above it");
+    check(count(0 - TX, 100, W - TX, H - TY, bg), W * (H - TY - 100), "below it");
+    check(count(0 - TX, 0, 0, 100, bg), TX * 100, "to the left");
+    check(count(200, 0, W - TX, 100, bg), (W - TX - 200) * 100, "to the right");
+    check(count(0, 0, 4, 90, bg), 360, "and none in its margin");
+    # The thumbs: 4 px wide, as much of the box as the view is of the rows. 400 px of rows, 92 of them in view.
+    check(count(196, 0, 200, 100, mute), 4 * 23, "how far down");
+    check(count(196, 12, 200, 13, mute), 4, "which begins");
+    check(count(196, 11, 200, 12, mute), 0, "at 50 * 77 / 308");
+    check(count(0, 96, 196, 100, mute) > 0, 1, "how far sideways");
+    # Far enough to the side that names and grounds would reach over every margin
+    dh_widget_set_scrollbar(g_tree, 0);
+    dh_tree_scroll_by(g_tree, 40, 5);
+    show();
+    var on = count(4, 4, 196, 96, dh_theme_on_accent());
+    check(count(4, 4, 196, 96, accent) + on, 192 * 92, "chosen from side to side");
+    # ⚠ Not with chosen names: their ink is the colour of the window's ground in this theme.
+    dh_tree_deselect(g_st);
+    show();
+    check(count(0, 0, 200, 4, bg), 800, "the margin on top");
+    check(count(0, 96, 200, 100, bg), 800, "at the bottom");
+    check(count(0, 0, 4, 100, bg), 400, "at the left");
+    check(count(196, 0, 200, 100, bg), 400, "and at the right");
+    # In a box that cuts it, and a font of its own size
+    dh_tree_select(g_st, 0);
+    dh_widget_set_padding(g_tree, 0);
+    dh_widget_set_text_em(g_tree, 32);
+    show();
+    check(count(0 - TX, 100, W - TX, H - TY, bg), W * (H - TY - 100), "large text stays inside too");
+    # Without a node there is the hint.
+    g_n = 0;
+    dh_widget_set_text_em(g_tree, 0);
+    show();
+    check(count(0, 0, 200, 100, bg), 20000, "nothing");
+    dh_widget_set_hint(g_tree, "No entities in scene");
+    show();
+    check(count(0, 0, 200, 20, mute) > 100, 1, "says so");
+    check(count(0, 20, 200, 100, bg), 16000, "in one line");
+    # Boxes with no room, or none at all
+    dh_widget_set_pref(g_tree, 200, 7);
+    g_n = 20;
+    show();
+    var id: i64[1];
+    check(dh_tree_at(g_tree, TX + 60, TY + 5, &id), DH_TREE_NAME, "a box lower than a row");
+    check(id[0], 0, "shows a part of the first");
+    dh_widget_set_padding(g_tree, 60);
+    dh_widget_set_pref(g_tree, 100, 100);
+    show();
+    check(in_view(), 0, "a margin that leaves nothing");
+    return 0;
+}
+
+# ---- folders: widgets made anew for each frame, closed until opened, read when they are ------
+
+var g_read = 0;
+var g_frames = 0;
+
+# What is below folder `id`, put behind it: two folders and a file, as deep as anybody likes to go.
+fn read_folder(id): i64 {
+    var i = 0;
+    while (i < g_n) {
+        if (load64(g_nodes + i * 32) == id) {
+            if (load64(g_nodes + i * 32 + 16) == 2) { return 0; }                # was read before
+            store64(g_nodes + i * 32 + 16, 2);
+            var depth = load64(g_nodes + i * 32 + 8) + 1;
+            insert(i + 1, id * 10 + 1, depth, 1, "folder");
+            insert(i + 2, id * 10 + 2, depth, 1, "folder");
+            insert(i + 3, id * 10 + 3, depth, 0, "file");
+            g_read = g_read + 1;
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn on_folders(w, ev): i64 {
+    if (dh_event_kind(ev) == DH_EV_TOGGLE) { if (dh_event_b(ev) == 1) { read_folder(dh_event_a(ev)); } }
+    return on_tree(w, ev);
+}
+
+var g_moved = 0;                       # frames whose tree was at another address than the one before
+
+fn frame(): i64 {
+    var was = g_tree;
+    dh_frame_begin();
+    # Something in front that is another size each time, or every frame would put the tree in the same place.
+    g_frames = g_frames + 1;
+    dh_falloc(16 + (g_frames % 5) * 48);
+    window();
+    if (g_tree != was) { g_moved = g_moved + 1; }
+    dh_widget_set_handler(g_tree, &on_folders);
+    dh_widget_set_scrollbar(g_tree, 1);
+    return show();
+}
+
+# A press and a release with a frame in between, as an app has it that draws after every event.
+fn slow_click(x, y): i64 {
+    at(x, y);
+    frame();
+    send(POINTER_BTN, 1, 1);
+    frame();
+    send(POINTER_BTN, 1, 0);
+    return frame();
+}
+
+fn t_folders(): i64 {
+    var arena = arena_new_growable(65536);
+    dh_frame_arena_set(arena);
+    dh_reset_input();
+    dh_mods_set(0);
+    g_n = 0;
+    put(1, 0, 1, "home");
+    put(2, 0, 1, "usr");
+    g_st = dh_tree_state_new(&node, &name, 77, 0);
+    forget_heard();
+    frame();
+    check(in_view(), 2, "two folders");
+    check(count(0, 0, 16, 40, dh_theme_mute()), 50, "with an arrow each, though nothing below them is known");
+    check(count(5, 6, 6, 15, dh_theme_mute()), 9, "closed");
+    slow_click(8, 10);
+    check(g_read, 1, "opened, and so it was read");
+    check(in_view(), 5, "three more rows");
+    check(row_id(1), 11, "below it");
+    check(row_id(4), 2, "and usr after them");
+    check(g_acts, 1, "the click survived two frames");
+    check(g_part, DH_TREE_ARROW, "on the arrow");
+    slow_click(24, 30);
+    check(row_id(2), 111, "one further in");
+    slow_click(8, 10);
+    check(in_view(), 2, "closed again");
+    slow_click(8, 10);
+    check(in_view(), 5, "opened again");
+    check(row_id(2), 111, "with what was open below it");
+    check(g_read, 2, "and read only once");
+    # The focus and what is chosen
+    slow_click(60, 30);
+    check(dh_focus_get() == g_tree, 1, "the tree of this frame has the focus");
+    check(row_count(1, dh_theme_accent()) > 3000, 1, "and the accent is on the row");
+    send(KEY, DH_KEY_DOWN, 0);
+    frame();
+    check(dh_tree_is_selected(g_st, 111), 1, "Down");
+    send(KEY, DH_KEY_RIGHT, 0);
+    frame();
+    check(g_read, 3, "a key reads a folder too");
+    check(dh_tree_scroll_y(g_st), 0, "in view");
+    send(KEY, DH_KEY_END, 0);
+    frame();
+    check(dh_tree_is_selected(g_st, 2), 1, "the last one");
+    check(dh_tree_scroll_y(g_st), 120, "is scrolled to");
+    frame();
+    frame();
+    check(dh_tree_scroll_y(g_st), 120, "and stays there");
+    # A double click, with the widget somewhere else each time
+    dh_input_time(5000);
+    slow_click(60, 90);
+    dh_input_time(5100);
+    slow_click(60, 90);
+    check(g_clicks, 2, "a double click over frames");
+    dh_input_time(5200);
+    slow_click(60, 70);
+    check(g_clicks, 1, "on one row only");
+    dh_input_time(0);
+    # A folder that is empty
+    store64(g_nodes + (g_n - 1) * 32 + 16, 1);
+    var before = in_view();
+    send(KEY, DH_KEY_END, 0);
+    store64(g_nodes + (g_n - 1) * 32 + 16, 2);
+    send(KEY, DH_KEY_RIGHT, 0);
+    frame();
+    check(dh_tree_is_open(g_st, 2), 1, "open with nothing in it");
+    check(in_view(), before, "so there is no row more");
+    send(KEY, DH_KEY_RIGHT, 0);
+    frame();
+    check(dh_tree_is_selected(g_st, 2), 1, "and nothing to go to");
+
+    # ⛔ A frame costs the heap nothing, and no more of the arena when there are more nodes.
+    var warm = 0;
+    while (warm < 6) { frame(); warm = warm + 1; }
+    check(g_moved, g_frames, "the tree is somewhere else in every frame");
+    g_frames = 0;
+    frame();
+    var small = arena_used(arena);
+    var had = g_n;
+    while (g_n < 5000) { put(1000000 + g_n, 0, 1, "folder"); }
+    g_frames = 0;
+    frame();
+    check(arena_used(arena), small, "with five thousand folders as with ten");
+    g_n = had;
+    frame();
+    var heap = alloc_used();
+    var f = 0;
+    while (f < 40) {
+        dh_tree_scroll_by(g_tree, f % 3 - 1, f % 7 - 3);
+        at(8, 10 + (f % 4) * 20);
+        send(POINTER_BTN, 1, 1);
+        frame();
+        send(POINTER_BTN, 1, 0);
+        send(KEY, DH_KEY_UP, 0);
+        frame();
+        f = f + 1;
+    }
+    check(alloc_used() - heap, 0, "eighty frames that open, close and choose");
+    dh_frame_arena_set(0);
+    # The same with widgets that are kept
+    scene();
+    show();
+    heap = alloc_used();
+    f = 0;
+    while (f < 40) { arrow(f % 2, f % 2); pick(f % 3, 0); key(DH_KEY_DOWN, 0); f = f + 1; }
+    check(alloc_used() - heap, 0, "and with kept widgets");
+    return 0;
+}
+
+# ---- many nodes -----------------------------------------------------------------------------
+
+fn t_many(): i64 {
+    scene();
+    g_n = 0;
+    var i = 0;
+    while (i < 20000) { put(i * 0x100000000 + 3, (i % 10 != 0) + (i % 10 > 5), 0, "node"); i = i + 1; }
+    show();
+    check(dh_tree_content_h(g_tree), 400000, "twenty thousand rows");
+    dh_tree_scroll_by(g_tree, 0, 1000000);
+    g_named = 0;
+    show();
+    # Five rows in view, asked for once to measure and once to draw
+    check(g_named, 10, "only the names in view are asked for");
+    check(row_id(4), 19999 * 0x100000000 + 3, "the last one");
+    # ⛔ No more than twice over the list for a frame, however it was scrolled.
+    dh_tree_select(g_st, 3);
+    dh_tree_reveal(g_st);
+    g_asked = 0;
+    show();
+    check(row_id(0), 3, "back at the top");
+    check(g_asked <= 40002, 1, "with two walks");
+    g_asked = 0;
+    show();
+    check(g_asked, 20001, "and with one when nothing moved");
+    return 0;
+}
+
+# ---- against a second copy of the rules -----------------------------------------------------
+
+var g_seed = 12345;
+fn rnd(n): i64 {
+    g_seed = (g_seed * 1103515245 + 12345) & 0x7FFFFFFF;
+    return (g_seed >> 8) % n;
+}
+
+# Is row `i` of the list seen? By looking for a closed node above it, one level after the other.
+fn seen(i): i64 {
+    var depth = load64(g_nodes + i * 32 + 8);
+    var j = i - 1;
+    while (j >= 0) {
+        var d = load64(g_nodes + j * 32 + 8);
+        if (d < depth) {
+            if (dh_tree_is_open(g_st, load64(g_nodes + j * 32)) == 0) { return 0; }
+            depth = d;
+        }
+        j = j - 1;
+    }
+    return 1;
+}
+
+fn t_random(): i64 {
+    scene();
+    var round = 0;
+    var wrong = 0;
+    while (round < 150) {
+        g_n = 0;
+        var n = 1 + rnd(40);
+        var depth = 0;
+        var i = 0;
+        while (i < n) {
+            put(i * 7 - 20, depth, rnd(8) == 0, "n");
+            # One deeper at most, as a tree has it; sometimes more, which no tree has, and which is not to matter.
+            depth = rnd(depth + 2);
+            if (rnd(20) == 0) { depth = depth + 3; }
+            i = i + 1;
+        }
+        dh_tree_reset(g_st);
+        store64(g_st + DH_T_OPEN, rnd(2));
+        i = 0;
+        while (i < n) { if (rnd(3) == 0) { dh_tree_open(g_st, i * 7 - 20, rnd(2)); } i = i + 1; }
+        dh_widget_set_pref(g_tree, 200, 100);
+        show();
+        # Row after row
+        var row = 0;
+        i = 0;
+        while (i < n) {
+            if (seen(i) == 1) {
+                dh_tree_scroll_by(g_tree, 0, 0 - 100000);
+                dh_tree_scroll_by(g_tree, 0, row * ROW);
+                show();
+                var y = row * ROW - dh_tree_scroll_y(g_st);
+                var id: i64[1];
+                id[0] = 0;
+                if (dh_tree_at(g_tree, TX + 199, TY + y + 10, &id) == DH_TREE_NONE) { wrong = wrong + 1; }
+                if (id[0] != i * 7 - 20) { wrong = wrong + 1; }
+                row = row + 1;
+            }
+            i = i + 1;
+        }
+        if (dh_tree_content_h(g_tree) != row * ROW) { wrong = wrong + 1; }
+        # The keys pass by every row, down and up again.
+        dh_tree_deselect(g_st);
+        store64(g_st + DH_T_HAS_CUR, 0);
+        dh_focus_set(g_tree);
+        i = 0;
+        while (i < n) {
+            if (seen(i) == 1) {
+                dh_tree_key(g_tree, DH_KEY_DOWN, 0);
+                if (dh_tree_is_selected(g_st, i * 7 - 20) == 0) { wrong = wrong + 1; }
+            }
+            i = i + 1;
+        }
+        # A node picked anywhere is brought into view.
+        i = rnd(n);
+        dh_tree_select(g_st, i * 7 - 20);
+        dh_tree_reveal(g_st);
+        show();
+        if (seen(i) == 0) { wrong = wrong + 1; }
+        var found = 0;
+        row = 0;
+        while (row < 5) { if (row_id(row) == i * 7 - 20) { found = 1; } row = row + 1; }
+        if (found == 0) { wrong = wrong + 1; }
+        round = round + 1;
+    }
+    check(wrong, 0, "a hundred and fifty trees");
+
+    # The set of what is chosen, next to a plain list: in order, whatever is added and taken away, also as it grows.
+    dh_tree_reset(g_st);
+    var plain = alloc(4000 * 8);
+    var len = 0;
+    wrong = 0;
+    round = 0;
+    while (round < 6000) {
+        var id = rnd(700) * 0x100000001 - 300;
+        var where = 0 - 1;
+        var j = 0;
+        while (j < len) { if (load64(plain + j * 8) == id) { where = j; } j = j + 1; }
+        if (dh_tree_is_selected(g_st, id) != (where >= 0)) { wrong = wrong + 1; }
+        if (where >= 0) {
+            j = where;
+            while (j < len - 1) { store64(plain + j * 8, load64(plain + j * 8 + 8)); j = j + 1; }
+            len = len - 1;
+        } else {
+            store64(plain + len * 8, id);
+            len = len + 1;
+        }
+        dh_tree_select_toggle(g_st, id);
+        if (dh_tree_selected_count(g_st) != len) { wrong = wrong + 1; }
+        if (round % 50 == 0) {
+            j = 0;
+            while (j < len) {
+                if (dh_tree_selected_at(g_st, j) != load64(plain + j * 8)) { wrong = wrong + 1; }
+                j = j + 1;
+            }
+        }
+        round = round + 1;
+    }
+    check(len > 200, 1, "it grew");
+    check(wrong, 0, "six thousand changes");
+    return 0;
+}
+
+# ---- the record -----------------------------------------------------------------------------
+
+fn t_record(): i64 {
+    scene();
+    # A node that is gone, whose number is used again
+    pick(2, 2);
+    dh_tree_open(g_st, A1, 0);
+    dh_tree_select_add(g_st, A1);
+    dh_tree_forget(g_st, A1);
+    check(dh_tree_is_open(g_st, A1), 1, "as a new node");
+    check(dh_tree_selected_count(g_st), 1, "not chosen");
+    check(dh_tree_selected_at(g_st, 0) == A11, 1, "the other one is");
+    dh_tree_forget(g_st, 424242);
+    check(dh_tree_selected_count(g_st), 1, "one it never heard of");
+    dh_focus_set(g_tree);
+    key(DH_KEY_DOWN, 0);
+    only(A, "the keys begin again");
+    # Another scene in the same record
+    dh_tree_open(g_st, A, 0);
+    dh_tree_reset(g_st);
+    var id: i64[1];
+    check(dh_tree_at(g_tree, TX + 60, TY + 10, &id), DH_TREE_NONE, "no row of the old one is left to click");
+    check(dh_tree_selected_count(g_st), 0, "nothing chosen");
+    check(dh_tree_is_open(g_st, A), 1, "all open");
+    var heap = alloc_used();
+    var i = 0;
+    while (i < 100) { dh_tree_select(g_st, i); dh_tree_open(g_st, i % 9, 0); dh_tree_reset(g_st); i = i + 1; }
+    check(alloc_used() - heap, 0, "and it costs nothing");
+    # A depth no tree has
+    g_n = 0;
+    put(1, 0 - 3, 0, "a");
+    put(2, 0 - 2, 0, "b");
+    show();
+    check(count(16, 0, 32, 20, dh_theme_ink()) > 0, 1, "below 0 is 0");
+    check(count(0, 0, 16, 20, dh_theme_mute()), 0, "and one like it is not below it");
+    # What is no record
+    check(dh_tree_state_new(0, &name, 77, 1), 0, "no function for the nodes");
+    check(dh_tree_state_new(&node, 0, 77, 1), 0, "none for the names");
+    check(dh_tree_new(0, ROW), 0, "no record, no tree");
+    check(dh_tree_select(0, 1) == DHANCHA_OK, 0, "choose in none");
+    check(dh_tree_open(0, 1, 1) == DHANCHA_OK, 0, "open in none");
+    check(dh_tree_is_open(0, 1), 0, "is open in none");
+    check(dh_tree_selected_count(0), 0, "chosen in none");
+    check(dh_tree_reveal(0) == DHANCHA_OK, 0, "show in none");
+    check(dh_tree_reset(0) == DHANCHA_OK, 0, "none as new");
+    check(dh_tree_forget(0, 1) == DHANCHA_OK, 0, "gone from none");
+    check(dh_tree_deselect(0) == DHANCHA_OK, 0, "none in none");
+    check(dh_tree_key(0, DH_KEY_DOWN, 0), 0, "a key for none");
+    check(dh_tree_press(0, 1, 1, 0), 0, "a press on none");
+    check(dh_tree_scroll_by(0, 1, 1), 0, "none scrolled");
+    check(dh_widget_focusable(g_tree), 1, "Tab stops at a tree");
+    return 0;
+}
+
+fn main(): i64 {
+    alloc_init();
+    g_nodes = alloc(20100 * 32);
+    g_surf = dh_surface_new(W, H);
+    t_open();
+    t_choose();
+    t_events();
+    t_keys();
+    t_scroll();
+    t_paint();
+    t_folders();
+    t_many();
+    t_random();
+    t_record();
+    say("tree_test: ");
+    fmt_int(g_checks);
+    say(" checks, ");
+    fmt_int(g_fails);
+    say(" failed\n");
+    return g_fails;
+}
+
+var exit_code = main();
+# A count of 256 would leave as 0.
+if (exit_code > 255) { exit_code = 255; }
+syscall(SYS_EXIT, exit_code);

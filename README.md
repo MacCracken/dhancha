@@ -1,6 +1,6 @@
 # dhancha
 
-Version: 0.15.0
+Version: 0.16.0
 
 **dhancha** (ढाँचा — Hindi/Sanskrit: *framework / structure / scaffold*)
 is a pure-Cyrius **client-side widget toolkit / desktop app framework**
@@ -12,7 +12,7 @@ spiritual extraction of puka's windowing code.
 It owns:
 
 - a retained-mode **widget tree** (`WINDOW` / `BOX` / `LABEL` / `BUTTON` / `TEXTINPUT` / `LIST` /
-  `CANVAS` / `PROGRESS` / `GRID` / `COMBO`, plus MENU and SHEET composed from an overlay layer),
+  `CANVAS` / `PROGRESS` / `GRID` / `COMBO` / `TREE`, plus MENU and SHEET composed from an overlay layer),
 - **layout** (flexbox-style `BOX_V` / `BOX_H` — grow / shrink, padding, gap, cross-axis alignment —
   and intrinsic measure),
 - an **event loop** and **input dispatch** — keyboard / pointer / scroll, focus + `Tab` traversal,
@@ -40,7 +40,7 @@ compositor composites onto the screen over the native display protocol.
   Wayland is refused, not ported.
 - **Filed issues** — [`docs/development/issues/`](docs/development/issues/) while open,
   [`issues/archived/`](docs/development/issues/archived/) once a release addresses them.
-- **The gates** — `programs/*_test.cyr`, twenty-eight self-checking RUN suites; CI runs them all, plus
+- **The gates** — `programs/*_test.cyr`, twenty-nine self-checking RUN suites; CI runs them all, plus
   lint / fmt / vet / distlib / sidecar.
 
 ## Place in the stack
@@ -87,14 +87,14 @@ design and makes no GPU call of its own.
   floors since 0.10.1; nothing dhancha calls changed shape across sadish 0.6–0.12
   or rekha 0.4–1.3. A consumer's sadish tag decides for rekha too: rekha 1.3.1
   names 0.12.1, and cyrius prints one `note:` that it is not used.
-- **rupa** (0.2.2) — the shared desktop theme tokens (`dh_theme_*`), the same
+- **rupa** (0.2.3) — the shared desktop theme tokens (`dh_theme_*`), the same
   source the compositor reads.
 - **kashi** (1.5.0) — the VGA 8x16 system font the default (`font = 0`) text
   path blits, and the map from a Unicode scalar to its cell; vendored as its
   freestanding core (see the manifest's ⛔). ⛔ The floor is HARD at 1.1.0: the
   bundle calls `kashi_cp437_from_unicode`, so a consumer vendoring kashi needs
   that too, and a build below it is refused.
-- **setu** (0.9.2) — the display-protocol contract and reference client that
+- **setu** (0.11.0) — the display-protocol contract and reference client that
   `dh_client_connect` / `dh_setu_*` delegate to. The floor is 0.8.12, the
   first with `setu_read_msg_ms`, which the blocking event read calls.
 - **mabda** (GPU) — not a dependency, by design: dhancha draws on the CPU and

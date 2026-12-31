@@ -794,6 +794,7 @@ fn dh_draw_widget_ink(sds, wgt, font, clx, cly, clw, clh, ink, forced): i64 {
     if (dh_widget_kind(wgt) == GRID) {
         dh_draw_grid_selection(sds, wgt, kx0, ky0, kx1 - kx0, ky1 - ky0);
     }
+    if (dh_widget_kind(wgt) == TREE) { dh_draw_tree(sds, wgt, font, kx0, ky0, kx1 - kx0, ky1 - ky0, ink); }
 
     # ⭐⭐ THE SELECTED ROW'S TEXT MUST SURVIVE ITS OWN HIGHLIGHT (0.9.20, rupa 0.1.5).
     # ⛔ THE HIGHLIGHT WAS ERASING THE ROW IT HIGHLIGHTED. `dh_draw_list_selection` above fills the
@@ -975,6 +976,7 @@ var DH_SCROLL_THUMB = 4;
 # The thumb of a container that asks for one, at the right edge of what is seen of it: as much of its height as
 # the view is of the content. Nothing when all of it is in view.
 fn dh_draw_scrollbar(sds, wgt, clx, cly, clw, clh): i64 {
+    if (dh_widget_kind(wgt) == TREE) { return dh__tree_thumbs(sds, wgt, clx, cly, clw, clh); }
     var h = dh_widget_h(wgt);
     var content = dh_scroll_content_h(wgt) + 2 * dh_widget_padding(wgt);
     if (content <= h) { return 0; }

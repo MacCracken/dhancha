@@ -867,6 +867,96 @@ fn t_paint(): i64 {
     return 0;
 }
 
+# ---- a picture before each name (0.17.0) ------------------------------------------------------
+
+var g_pics = 0;                        # how often a picture was asked for, and for which nodes
+var g_pic_sum = 0;
+var g_pic_open = 0;
+var g_pic_box: i64[4];
+
+# A square of 10 px in the middle of its room, and nothing in the 6 px after it
+fn pic(ctx, i, to): i64 {
+    if (ctx != 77) { return 0; }
+    g_pics = g_pics + 1;
+    g_pic_sum = g_pic_sum + i;
+    g_pic_open = g_pic_open * 10 + load64(to + DH_TP_OPEN);
+    memcpy(&g_pic_box, to + DH_TP_X, 32);
+    return dh_fill_rect_clip(load64(to + DH_TP_SDS), load64(to + DH_TP_X),
+      load64(to + DH_TP_Y) + (load64(to + DH_TP_H) - 10) / 2, 10, 10, load64(to + DH_TP_INK), load64(to + DH_TP_CLX),
+      load64(to + DH_TP_CLY), load64(to + DH_TP_CLW), load64(to + DH_TP_CLH));
+}
+
+fn t_pictures(): i64 {
+    scene();
+    var ink = dh_theme_ink();
+    var mute = dh_theme_mute();
+    var bare = count(16, 0, 200, 20, ink);
+    check(dh_tree_set_picture(g_st, &pic, 16) == DHANCHA_OK, 1, "pictures");
+    g_pics = 0;
+    g_pic_sum = 0;
+    g_pic_open = 7;
+    show();
+    check(g_pics, 5, "one for each row in view");
+    check(g_pic_sum, 0 + 1 + 2 + 3 + 4, "by the numbers the names have");
+    check(g_pic_open, 711000, "a and a1 are open, and the others have no arrow");
+    check(g_pic_box[0], TX + 16, "b's is behind where its arrow would be");
+    check(g_pic_box[1], TY + 80, "on its row");
+    check(g_pic_box[2], 16, "as wide as was asked for");
+    check(g_pic_box[3], ROW, "and as high as the row");
+    check(count(16, 5, 26, 15, mute), 100, "a's is in the ink of its arrow");
+    check(count(0, 0, 16, 20, mute), 25, "the arrow is where it was");
+    check(count(48, 45, 58, 55, mute), 100, "a11's goes in with it");
+    check(count(16, 0, 32, 20, ink), 0, "no name begins before it");
+    check(count(32, 0, 200, 20, ink), bare, "all of it is behind it");
+    # A press on it is one on the name.
+    var id: i64[1];
+    check(dh_tree_at(g_tree, TX + 20, TY + 10, &id), DH_TREE_NAME, "it belongs to the name");
+    click(20, 10);
+    check(dh_tree_is_selected(g_st, A), 1, "and chooses it");
+    dh_focus_set(g_tree);
+    show();
+    check(count(16, 5, 26, 15, dh_theme_on_accent()), 100, "on the accent it is in the ink that is read there");
+    # Only what is in view, and not beyond the box
+    scene();
+    dh_tree_set_picture(g_st, &pic, 16);
+    g_n = 0;
+    var i = 0;
+    while (i < 50) { put(i, 0, 0, "MMMMMMMMMMMMMMMMMMMMMMMM"); i = i + 1; }
+    show();
+    dh_tree_scroll_by(g_tree, 21, 11);
+    g_pics = 0;
+    show();
+    check(g_pics, 6, "fifty nodes, and six are asked for");
+    check(count(0 - TX, 0, 0, 100, dh_theme_bg()), TX * 100, "scrolled out, it is cut at the edge");
+    check(count(0, 0, 200, 100, mute), 5 * (4 + 40 + 6), "and above and below as well");
+    # How far it can be scrolled sideways
+    dh_tree_scroll_by(g_tree, 9999, 0);
+    show();
+    var far = dh_tree_scroll_x(g_st);
+    dh_tree_set_picture(g_st, 0, 16);
+    dh_tree_scroll_by(g_tree, 9999, 0);
+    show();
+    check(far - dh_tree_scroll_x(g_st), 16, "as much further as the picture is wide");
+    g_pics = 0;
+    show();
+    check(g_pics, 0, "without them none is asked for");
+    # It lasts as the record does, and costs a frame nothing.
+    dh_tree_set_picture(g_st, &pic, 16);
+    dh_tree_reset(g_st);
+    show();
+    g_pics = 0;
+    var heap = alloc_used();
+    i = 0;
+    while (i < 20) { show(); i = i + 1; }
+    check(alloc_used() - heap, 0, "no memory for a frame");
+    check(g_pics, 100, "after other nodes too");
+    dh_tree_set_picture(g_st, &pic, 0 - 5);
+    show();
+    check(g_pic_box[2], 0, "no room is the least there is");
+    check(dh_tree_set_picture(0, &pic, 16) == DHANCHA_OK, 0, "none for none");
+    return 0;
+}
+
 # ---- folders: widgets made anew for each frame, closed until opened, read when they are ------
 
 var g_read = 0;
@@ -1246,6 +1336,7 @@ fn main(): i64 {
     t_keys();
     t_scroll();
     t_paint();
+    t_pictures();
     t_folders();
     t_many();
     t_random();

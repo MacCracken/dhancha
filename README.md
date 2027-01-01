@@ -1,6 +1,6 @@
 # dhancha
 
-Version: 0.16.0
+Version: 0.17.0
 
 **dhancha** (ढाँचा — Hindi/Sanskrit: *framework / structure / scaffold*)
 is a pure-Cyrius **client-side widget toolkit / desktop app framework**

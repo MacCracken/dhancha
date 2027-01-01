@@ -143,3 +143,44 @@ fn dh_canvas_blit_rgb24(wgt, sds, src, sw, sh, clx, cly, clw, clh): i64 {
     }
     return rows;
 }
+
+# @public — a shape in one colour (0.17.0): `mask` has a byte a pixel, `mw` by `mh` of them without a gap between its
+# rows, and says how much of each is covered. It goes to (x, y) in `ink`, over what is there, and not beyond the clip or
+# `sds`.
+# For a picture that follows the theme: made once, as coverage, and drawn in any ink afterwards. The same sum as a
+# letter's, so the two look alike side by side.
+fn dh_draw_mask(sds, mask, mw, mh, x, y, clx, cly, clw, clh, ink): i64 {
+    if (sds == 0) { return 0; }
+    if (mask == 0) { return 0; }
+    var x0 = x;
+    var y0 = y;
+    var x1 = x + mw;
+    var y1 = y + mh;
+    if (x0 < clx) { x0 = clx; }
+    if (y0 < cly) { y0 = cly; }
+    if (x1 > clx + clw) { x1 = clx + clw; }
+    if (y1 > cly + clh) { y1 = cly + clh; }
+    # ⚠ The clip may reach beyond the surface: a widget's does when its window is smaller than what is in it.
+    if (x0 < 0) { x0 = 0; }
+    if (y0 < 0) { y0 = 0; }
+    if (x1 > sd_surface_width(sds)) { x1 = sd_surface_width(sds); }
+    if (y1 > sd_surface_height(sds)) { y1 = sd_surface_height(sds); }
+    var r = (ink >> 16) & 255;
+    var g = (ink >> 8) & 255;
+    var b = ink & 255;
+    for (var py = y0; py < y1; py += 1) {
+        var to = sd_surface_pixels(sds) + py * sd_surface_stride(sds);
+        var from = mask + (py - y) * mw - x;
+        for (var px = x0; px < x1; px += 1) {
+            var a = load8(from + px);
+            if (a == 0) { continue; }
+            if (a == 255) { store32(to + px * 4, 0xFF000000 | (r << 16) | (g << 8) | b); continue; }
+            var under = load32(to + px * 4);
+            var nr = (r * a + ((under >> 16) & 255) * (255 - a)) / 255;
+            var ng = (g * a + ((under >> 8) & 255) * (255 - a)) / 255;
+            var nb = (b * a + (under & 255) * (255 - a)) / 255;
+            store32(to + px * 4, 0xFF000000 | (nr << 16) | (ng << 8) | nb);
+        }
+    }
+    return 0;
+}

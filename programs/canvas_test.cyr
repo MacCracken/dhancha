@@ -173,6 +173,44 @@ fn main(): i64 {
     check(dh_surface_wrap(own, 0, 10, 10), 0);
     check(dh_surface_wrap(own, 10, 0 - 1, 10), 0);
 
+    # ---- a mask in an ink (0.17.0): covered, half, hardly and not ---------------------------------
+    var mask = alloc(6);
+    store8(mask, 255); store8(mask + 1, 128); store8(mask + 2, 1);
+    store8(mask + 3, 0); store8(mask + 4, 64); store8(mask + 5, 255);
+    sd_clear(sds, 0x00C8C8C8);                              # 200 in each
+    blank = raw_px(sds, 100, 100);
+    dh_draw_mask(sds, mask, 3, 2, 50, 60, 0, 0, 200, 200, 0x00FF0064);
+    check(raw_px(sds, 50, 60), 0xFFFF0064);                 # the ink itself
+    check(raw_px(sds, 51, 60), 0xFFE36395);                 # (255 * 128 + 200 * 127) / 255 and so on
+    check(raw_px(sds, 52, 60), 0xFFC8C7C7);
+    check(raw_px(sds, 50, 61), blank);
+    check(raw_px(sds, 51, 61), 0xFFD595AE);
+    check(raw_px(sds, 52, 61), 0xFFFF0064);
+    check(raw_px(sds, 49, 60), blank);
+    check(raw_px(sds, 53, 60), blank);
+    check(raw_px(sds, 50, 59), blank);
+    check(raw_px(sds, 50, 62), blank);
+    # Cut by its clip, it is the same picture with a part missing.
+    sd_clear(sds, 0x00C8C8C8);
+    dh_draw_mask(sds, mask, 3, 2, 50, 60, 51, 61, 1, 9, 0x00FF0064);
+    check(raw_px(sds, 51, 61), 0xFFD595AE);
+    check(raw_px(sds, 50, 60), blank);
+    check(raw_px(sds, 51, 60), blank);
+    check(raw_px(sds, 52, 61), blank);
+    # By the surface as well, whatever the clip says, and by the stride of one that is wrapped
+    k = 0;
+    while (k < pad_stride * 20) { store32(own + k * 4, 0x11223344); k = k + 1; }
+    dh_draw_mask(wsurf, mask, 3, 2, 0 - 1, 0 - 1, 0 - 9, 0 - 9, 999, 999, 0x0000FF00);
+    dh_draw_mask(wsurf, mask, 3, 2, 39, 19, 0 - 9, 0 - 9, 999, 999, 0x0000FF00);
+    check(load32(own) & 0xFFFFFFFF, 0xFF196632);            # its middle below, 64 of 255
+    check(load32(own + 4) & 0xFFFFFFFF, 0xFF00FF00);
+    check(load32(own + pad_stride * 4) & 0xFFFFFFFF, 0x11223344);
+    check(load32(own + (19 * pad_stride + 39) * 4) & 0xFFFFFFFF, 0xFF00FF00);
+    check(load32(own + (19 * pad_stride + 40) * 4) & 0xFFFFFFFF, 0x11223344);
+    dh_draw_mask(0, mask, 3, 2, 0, 0, 0, 0, 9, 9, 0);
+    dh_draw_mask(wsurf, 0, 3, 2, 0, 0, 0, 0, 9, 9, 0);
+    check(load32(own) & 0xFFFFFFFF, 0xFF196632);
+
     return g_fails;
 }
 

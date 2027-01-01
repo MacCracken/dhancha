@@ -5,6 +5,22 @@ All notable changes to dhancha are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.17.0] - 2027-01-01 — pictures
+
+For the icons of AGNOS, which crab shows first: a folder before the name of a folder, in the ink of the theme.
+
+### Added
+
+- **`dh_tree_set_picture(record, pic, wide)`**: a picture before each name of a TREE. `pic(ctx, i, at)` draws the one of node `i`.
+  A `DhTreePic` at `at` says where, by what it may not be drawn beyond, in which ink, and whether the node is open. Only nodes
+  in view are asked for theirs, and a frame still costs the heap nothing. A press on the picture is one on the name.
+- **`dh_draw_mask(sds, mask, mw, mh, x, y, clip…, ink)`**: a shape in one colour, from a byte of coverage a pixel. Made once, it
+  can be drawn in any ink of any theme. rekhachitra's `rkc_coverage` makes such a mask out of an SVG.
+
+### Worth knowing
+
+- Nothing is different without the two: the record of a TREE is 16 B longer, which `dh_tree_state_new` takes care of.
+
 ## [0.16.0] - 2026-12-31 — a tree of nodes that open and close
 
 TREE, for the scene of salai, whose panel is an egui tree until now, and for the folders of crab.

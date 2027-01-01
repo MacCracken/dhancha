@@ -74,6 +74,7 @@ modules = [
     "src/keys.cyr",
     "src/combo.cyr",
     "src/tree.cyr",
+    "src/value.cyr",
     "src/loop.cyr",
     "src/setu_client.cyr",
     "src/setu_input.cyr",

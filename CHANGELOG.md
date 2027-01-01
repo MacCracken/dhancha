@@ -5,6 +5,36 @@ All notable changes to dhancha are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.17.1] - 2027-01-01 — numbers that are moved, and boxes that are ticked
+
+For salai, whose panels move numbers, tick boxes and can be sized, and which is being ported from egui.
+
+### Added
+
+- **`dh_slider_new(min, max)`**: a knob on a track. It is taken where it is pressed and does not jump, and beside it a press
+  brings it to the pointer. With a step it stops at each, and its `max` is always a stop.
+- **`dh_number_new(decimals)`**: a number that is dragged sideways, a step for each pixel. 150 with two decimals is shown as
+  `1.50`. A click that drags nothing, and Enter, are ACTIVATE, for an app that lets somebody type there.
+- **`dh_divider_new(side, size, min, max)`**: a bar between two panes of a BOX_H or BOX_V that sizes one of them. It stays in
+  its box, and lights up under the pointer.
+- **`dh_check_new(text)`**: a box that is ticked by a click, also on its text, or by Space.
+- **`dh_value`, `dh_value_set`, `dh_value_set_range`, `dh_value_set_step`** for the first three, **`dh_check_on`** and
+  **`dh_check_set`** for the last.
+- **`DH_EV_DONE`**: an edit is over, and the value is not the one that it began with. DH_EV_CHANGE comes for each value on the
+  way, for a preview; DH_EV_DONE once, which is one step of an undo history.
+- All four are worked by the keys as well, and the one that has them shows it in the accent.
+
+### Worth knowing
+
+- **The numbers are whole, and the app says what one of them is**: a strength from 0.01 to 1 is a slider from 1 to 100. Nothing
+  is rounded while somebody drags, and a drag is counted from where it began, so that it gives the same in one event and in a
+  hundred, and comes back from beyond a bound.
+- ⚠ In a frame arena they need a key (`dh_widget_set_key`), as everything that is held for more than one frame does.
+- ⚠ A widget is 440 B, from 392. Every offset above is where it was. An arena of a fixed size has to be larger.
+- ⚠ A press on a DIVIDER gives it the focus, and Tab stops at it: a pane that only a mouse can size is no use without one.
+- `programs/value_test.cyr` is new, 269 checks. 400 sliders of any range, step and width are held against a second copy of the
+  rule that looks at every stop.
+
 ## [0.17.0] - 2027-01-01 — pictures
 
 For the icons of AGNOS, which crab shows first: a folder before the name of a folder, in the ink of the theme.

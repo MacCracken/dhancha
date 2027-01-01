@@ -7,7 +7,7 @@
 # Layout (layout.cyr) walks the tree to assign bounds; event dispatch
 # (event.cyr) hit-tests it; the surface (surface.cyr) draws it.
 #
-# DhWidget struct layout (392 bytes, 49 u64 slots — see `DH_WIDGET_SIZE` below):
+# DhWidget struct layout (440 bytes, 55 u64 slots — see `DH_WIDGET_SIZE` below):
 # ⚠ THIS HEADER READ "144 bytes, 18 u64 slots" UNTIL 0.9.22 while the field list below it already
 # ran past +168. It contradicted itself and understated the record by 112 bytes, which is exactly
 # how a reader sizing a NEW field off the header picks an offset that collides with a live one.
@@ -61,6 +61,12 @@ enum DhWidgetKind {
     # 0.16.0 — nodes below nodes, that open and close. See tree.cyr. What is open and what is chosen is state no other
     # kind holds, and it is in a record of the app's, not here.
     TREE      = 10;
+    # A number that is moved, and a box that is ticked. See value.cyr. Prefixed, where the names above are bare, because
+    # an app is likely to have a use for these words itself.
+    DH_SLIDER  = 11;
+    DH_CHECK   = 12;
+    DH_NUMBER  = 13;
+    DH_DIVIDER = 14;
 }
 
 # Field offsets (bytes) into a DhWidget record.
@@ -191,6 +197,13 @@ enum DhWidgetField {
     DH_W_ITEM_COUNT   = 376;
     # 0.15.0 — px at the left edge of a row or cell that stay free, for its mark (`dh_widget_set_indent`).
     DH_W_INDENT       = 384;
+    # For value.cyr, all appended. A CHECK has the first alone, 0 or 1.
+    DH_W_VALUE        = 392;   # the number of a SLIDER, NUMBER or DIVIDER
+    DH_W_MIN          = 400;
+    DH_W_MAX          = 408;   # DIVIDER: 0 = as much as there is room for
+    DH_W_STEP         = 416;
+    DH_W_DECIMALS     = 424;   # NUMBER: how many of its digits stand behind the point
+    DH_W_SIDE         = 432;   # DIVIDER: which pane it sizes (DhDividerSide)
 }
 # `DH_W_FONT`'s way to say "the system font", because 0 is taken by "inherit" and IS the system font to a draw.
 var DH_FONT_SYSTEM = -1;
@@ -204,8 +217,9 @@ var DH_FONT_SYSTEM = -1;
 # ⛔ This constant and the layout above must move together; the header comment has been stale before,
 # so re-derive it from the last field rather than trusting either. ⭐ `progress_test` pins the value
 # as a literal precisely so a change here has to be confirmed by a human — it has fired three times.
-# 384 at 0.13.1: seven fields, 56 B a widget. 392 at 0.15.0: `DH_W_INDENT`.
-var DH_WIDGET_SIZE = 392;
+# 384 at 0.13.1: seven fields, 56 B a widget. 392 at 0.15.0: `DH_W_INDENT`. 440 at 0.17.1,
+# for value.cyr: six fields, 48 B a widget.
+var DH_WIDGET_SIZE = 440;
 
 # ============================================================================================
 # ⭐⭐ MOTION — the app's half of "the compositor grants, apps override per widget"
@@ -455,6 +469,12 @@ fn dh_widget_new(kind): i64 {
     store64(wgt + DH_W_ITEMS, 0);
     store64(wgt + DH_W_ITEM_COUNT, 0);
     store64(wgt + DH_W_INDENT, 0);
+    store64(wgt + DH_W_VALUE, 0);
+    store64(wgt + DH_W_MIN, 0);
+    store64(wgt + DH_W_MAX, 0);
+    store64(wgt + DH_W_STEP, 1);
+    store64(wgt + DH_W_DECIMALS, 0);
+    store64(wgt + DH_W_SIDE, 0);
     return wgt;
 }
 
@@ -619,8 +639,8 @@ fn dh_widget_set_userdata(wgt, ud): i64 {
     return DHANCHA_OK;
 }
 
-# Can this widget take keyboard focus? BUTTON / TEXTINPUT / LIST / GRID / COMBO / TREE do; structural
-# nodes (WINDOW / BOX / LABEL) do not. Click-to-focus consults this.
+# Can this widget take keyboard focus? BUTTON / TEXTINPUT / LIST / GRID / COMBO / TREE do, and those of value.cyr;
+# structural nodes (WINDOW / BOX / LABEL) do not. Click-to-focus consults this.
 fn dh_widget_focusable(wgt): i64 {
     if (wgt == 0) { return 0; }
     var k = dh_widget_kind(wgt);
@@ -634,6 +654,7 @@ fn dh_widget_focusable(wgt): i64 {
     if (k == GRID)      { return 1; }
     if (k == COMBO)     { return 1; }
     if (k == TREE)      { return 1; }
+    if (k == DH_SLIDER || k == DH_CHECK || k == DH_NUMBER || k == DH_DIVIDER) { return 1; }
     return 0;
 }
 

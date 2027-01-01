@@ -1,0 +1,440 @@
+# @public — dhancha VALUES: a number that is moved, and a box that is ticked.
+# value.cyr — SLIDER, NUMBER and DIVIDER, which are one whole number with bounds, and CHECK, which is on or off
+# (0.17.1).
+#
+# ⭐ WHY FOUR KINDS, by this repo's own rule (progress.cyr): each has state that no other kind holds, and each says by
+# the accent that it has the keys, which an app that composed it would have to name itself.
+#
+# ⛔ THE NUMBER IS WHOLE, AND THE APP SAYS WHAT ONE OF IT IS. A strength from 0.01 to 1 is a SLIDER from 1 to 100,
+# and a NUMBER with two decimals shows 150 as `1.50`. So nothing is rounded here, however long somebody drags, and the
+# app rounds once, where it makes a float of it.
+#
+# ⛔ A DRAG IS COUNTED FROM WHERE IT BEGAN, NOT FROM THE LAST EVENT. Adding up what each event moved would make the
+# result depend on how many events there were, and past a bound the pointer and the value would come apart for good.
+#
+# WHAT AN APP HEARS: DH_EV_CHANGE each time the number is another one, for a preview, and DH_EV_DONE once when an edit
+# is over and the number is not the one it began with. One step of an undo history is a DH_EV_DONE. A key is an edit
+# of its own and has both. A CHECK has DH_EV_CHANGE alone, as its click is the whole edit. An app that sets a value
+# hears nothing.
+#
+# ⚠ IN A FRAME ARENA the widget needs a key (`dh_widget_set_key`), like everything that is held down for more than one
+# frame, and the app gives it the value again in each frame.
+
+# The edit by the pointer that is going on: whether there is one, the value it began with, whether it has moved
+# anything, and the place on the pointer's axis that it is counted from. Numbers, so that a frame arena takes none of
+# it.
+var _dh_edit_on = 0;
+var _dh_edit_from = 0;
+var _dh_edit_moved = 0;
+var _dh_edit_at = 0;
+
+# The widest range of a SLIDER: a place on it is worked out by multiplying with the range.
+var DH_SLIDER_RANGE_MOST = 17592186044416;         # 2^44
+# The bounds of a NUMBER that has none.
+var DH_NUMBER_MOST = 1152921504606846976;          # 2^60
+# The width of a SLIDER's knob, the side of a CHECK's box, and the thickness of a DIVIDER.
+var DH_SLIDER_KNOB = 10;
+var DH_CHECK_BOX = 14;
+var DH_DIVIDER_W = 6;
+# How many pixels a key moves a DIVIDER, and how many steps Page Up and Page Down are.
+var DH_DIVIDER_KEY = 8;
+var DH_VALUE_PAGE = 10;
+
+# Which pane a DIVIDER sizes.
+enum DhDividerSide {
+    DH_PANE_BEFORE = 0;                # the one on its left, or above it
+    DH_PANE_AFTER  = 1;                # the one on its right, or below it
+}
+
+# Has `w` a number with bounds: is it a SLIDER, a NUMBER or a DIVIDER?
+fn dh_has_value(w): i64 {
+    if (w == 0) { return 0; }
+    var k = dh_widget_kind(w);
+    if (k == DH_SLIDER) { return 1; }
+    if (k == DH_NUMBER) { return 1; }
+    if (k == DH_DIVIDER) { return 1; }
+    return 0;
+}
+
+fn dh__value_new(kind, min, max): i64 {
+    var w = dh_widget_new(kind);
+    if (w == 0) { return 0; }
+    store64(w + DH_W_MIN, min);
+    store64(w + DH_W_MAX, max);
+    store64(w + DH_W_VALUE, min);
+    return w;
+}
+
+# @public — a SLIDER from `min` to `max`, at `min`, in steps of 1. 0 when `max` is below `min`, or more than
+# DH_SLIDER_RANGE_MOST above it. Like a PROGRESS it has no width of its own: give it a flex or a width.
+fn dh_slider_new(min, max): i64 {
+    if (dh__range_ok(DH_SLIDER, min, max) == 0) { return 0; }
+    var w = dh__value_new(DH_SLIDER, min, max);
+    if (w != 0) { store64(w + DH_W_PREF_H, 20); }
+    return w;
+}
+
+# @public — a NUMBER that is dragged sideways, a step for each pixel. It shows its value with `decimals` decimals, 0
+# to 18: 150 with two is `1.50`. A text that the app sets is shown in its place. It begins at 0, without bounds
+# (`dh_value_set_range`). A click that drags nothing, and Enter, are ACTIVATE: an app that lets somebody type puts a
+# TEXTINPUT there then, and reads what was typed by its own rules.
+fn dh_number_new(decimals): i64 {
+    if (decimals < 0 || decimals > 18) { return 0; }
+    var w = dh__value_new(DH_NUMBER, 0 - DH_NUMBER_MOST, DH_NUMBER_MOST);
+    if (w == 0) { return 0; }
+    store64(w + DH_W_VALUE, 0);
+    store64(w + DH_W_DECIMALS, decimals);
+    store64(w + DH_W_PREF_H, 24);
+    dh_widget_set_flag(w, DH_FLAG_TEXT_CENTER, 1);
+    return w;
+}
+
+# @public — a bar between two panes of a BOX that is dragged to size one of them, `side` (DhDividerSide). Its value is
+# that pane's width in a BOX_H and its height in a BOX_V, `size` at first, from `min` to `max` pixels, and with 0 for
+# `max` as much as there is room for.
+#
+# ⚠ THE PANE THAT IS SIZED HAS NO FLEX, AND THE OTHER ONE HAS, or there is nothing that takes up the rest. An edit
+# gives the pane its new size. Before the first one the app does, and in a frame arena each time it makes the pane.
+fn dh_divider_new(side, size, min, max): i64 {
+    if (min < 0) { return 0; }
+    if (max != 0) { if (max < min) { return 0; } }
+    var w = dh__value_new(DH_DIVIDER, min, max);
+    if (w == 0) { return 0; }
+    store64(w + DH_W_SIDE, side != DH_PANE_BEFORE);
+    store64(w + DH_W_STEP, DH_DIVIDER_KEY);
+    # Along its BOX this is its thickness, and across it the layout stretches it.
+    store64(w + DH_W_PREF_W, DH_DIVIDER_W);
+    store64(w + DH_W_PREF_H, DH_DIVIDER_W);
+    dh_value_set(w, size);
+    return w;
+}
+
+# @public — a CHECK, not ticked, with `text` behind its box, which the app owns. A click on the text ticks it as well.
+fn dh_check_new(text): i64 {
+    var w = dh_widget_new(DH_CHECK);
+    if (w == 0) { return 0; }
+    dh_widget_set_text(w, text);
+    store64(w + DH_W_INDENT, DH_CHECK_BOX + 4);
+    store64(w + DH_W_PREF_H, 20);
+    return w;
+}
+
+# @public — is a CHECK ticked?
+fn dh_check_on(w): i64 { if (w == 0) { return 0; } return load64(w + DH_W_VALUE); }
+
+# @public — tick a CHECK, or with 0 untick it.
+fn dh_check_set(w, on): i64 {
+    if (w == 0) { return DHANCHA_ERR_BAD_WIDGET; }
+    if (dh_widget_kind(w) != DH_CHECK) { return DHANCHA_ERR_BAD_WIDGET; }
+    store64(w + DH_W_VALUE, on != 0);
+    return DHANCHA_OK;
+}
+
+# @public — the number of a SLIDER, NUMBER or DIVIDER; 0 for anything else.
+fn dh_value(w): i64 { if (dh_has_value(w) == 0) { return 0; } return load64(w + DH_W_VALUE); }
+
+# @public — set it. Beyond a bound it becomes the bound, and DHANCHA_ERR_BAD_ARG says so, as with a PROGRESS: what is
+# shown is never out of range, and the caller still learns of it. It need not lie on a step.
+fn dh_value_set(w, v): i64 {
+    if (dh_has_value(w) == 0) { return DHANCHA_ERR_BAD_WIDGET; }
+    var to = dh__value_clamp(w, v);
+    store64(w + DH_W_VALUE, to);
+    if (to != v) { return DHANCHA_ERR_BAD_ARG; }
+    return DHANCHA_OK;
+}
+
+# @public — other bounds. The value goes to the nearer one if it lies outside. A `max` below `min`, or a range that
+# is too wide, is refused with DHANCHA_ERR_BAD_ARG, and the bounds stay.
+fn dh_value_set_range(w, min, max): i64 {
+    if (dh_has_value(w) == 0) { return DHANCHA_ERR_BAD_WIDGET; }
+    if (dh__range_ok(dh_widget_kind(w), min, max) == 0) { return DHANCHA_ERR_BAD_ARG; }
+    store64(w + DH_W_MIN, min);
+    store64(w + DH_W_MAX, max);
+    store64(w + DH_W_VALUE, dh__value_clamp(w, load64(w + DH_W_VALUE)));
+    return DHANCHA_OK;
+}
+
+fn dh__range_ok(kind, min, max): i64 {
+    if (min < 0 - DH_NUMBER_MOST || max > DH_NUMBER_MOST) { return 0; }
+    if (kind == DH_DIVIDER) { if (min < 0) { return 0; } if (max == 0) { return 1; } }
+    if (max < min) { return 0; }
+    if (kind == DH_SLIDER) { if (max - min > DH_SLIDER_RANGE_MOST) { return 0; } }
+    return 1;
+}
+
+# @public — how much one step is, 1 to 2^40: what an arrow key moves, what a pixel moves a NUMBER, and what a SLIDER
+# that is dragged stops at, counted from its `min`. Its `max` is a stop as well.
+fn dh_value_set_step(w, step): i64 {
+    if (dh_has_value(w) == 0) { return DHANCHA_ERR_BAD_WIDGET; }
+    if (step < 1 || step > 1099511627776) { return DHANCHA_ERR_BAD_ARG; }
+    store64(w + DH_W_STEP, step);
+    return DHANCHA_OK;
+}
+
+# `v`, or the bound that it lies beyond.
+fn dh__value_clamp(w, v): i64 {
+    var most = load64(w + DH_W_MAX);
+    if (dh_widget_kind(w) == DH_DIVIDER) {
+        # A pane is not to push the bar out of its BOX. Before the first layout the room is not known.
+        var box = dh_widget_parent(w);
+        var room = 0;
+        if (box != 0) {
+            room = dh_widget_w(box);
+            if (dh__divider_row(w) == 0) { room = dh_widget_h(box); }
+            room = room - 2 * dh_widget_padding(box) - DH_DIVIDER_W;
+        }
+        if (most == 0) { most = DH_NUMBER_MOST; }
+        if (room > 0) { if (most > room) { most = room; } }
+    }
+    if (v > most) { v = most; }
+    # ⚠ The lower bound last: in a BOX without room for it a pane keeps its least size.
+    if (v < load64(w + DH_W_MIN)) { v = load64(w + DH_W_MIN); }
+    return v;
+}
+
+# Does a DIVIDER stand in a row, and so move sideways?
+fn dh__divider_row(w): i64 {
+    var box = dh_widget_parent(w);
+    if (box == 0) { return 0; }
+    return dh_widget_layout(box) == BOX_H;
+}
+
+# Gives the pane of a DIVIDER its size.
+fn dh__divider_apply(w): i64 {
+    var box = dh_widget_parent(w);
+    if (box == 0) { return 0; }
+    var pane = dh_widget_next_sibling(w);
+    if (load64(w + DH_W_SIDE) == DH_PANE_BEFORE) {
+        pane = 0;
+        var c = dh_widget_first_child(box);
+        while (c != 0 && c != w) { pane = c; c = dh_widget_next_sibling(c); }
+    }
+    if (pane == 0) { return 0; }
+    var at = DH_W_PREF_H;
+    if (dh__divider_row(w) == 1) { at = DH_W_PREF_W; }
+    store64(pane + at, load64(w + DH_W_VALUE));
+    return 1;
+}
+
+# The user moves the value to `v`, or as far as it goes. 1 = it is another one now, and the app has heard of it.
+fn dh__value_to(w, v): i64 {
+    v = dh__value_clamp(w, v);
+    if (v == load64(w + DH_W_VALUE)) { return 0; }
+    store64(w + DH_W_VALUE, v);
+    if (dh_widget_kind(w) == DH_DIVIDER) { dh__divider_apply(w); }
+    dh_emit(w, DH_EV_CHANGE);
+    return 1;
+}
+
+# ---- by the pointer ------------------------------------------------
+
+# How far the knob of a SLIDER can go, in pixels.
+fn dh__slider_way(w): i64 {
+    var way = dh_widget_w(w) - DH_SLIDER_KNOB;
+    if (way < 0) { return 0; }
+    return way;
+}
+
+# @public — how far the knob of a SLIDER is from the slider's left edge, in pixels.
+fn dh_slider_knob(w): i64 {
+    if (w == 0) { return 0; }
+    var range = load64(w + DH_W_MAX) - load64(w + DH_W_MIN);
+    if (range <= 0) { return 0; }
+    return (load64(w + DH_W_VALUE) - load64(w + DH_W_MIN)) * dh__slider_way(w) / range;
+}
+
+# Moves a SLIDER so that its knob is `at` pixels from its left edge.
+# ⚠ A knob that is there already moves nothing. With more values than pixels several have the same place, and
+# holding the knob still would otherwise choose another one of them.
+fn dh__slider_to(w, at): i64 {
+    var way = dh__slider_way(w);
+    if (way == 0) { return 0; }
+    if (at < 0) { at = 0; }
+    if (at > way) { at = way; }
+    if (at == dh_slider_knob(w)) { return 0; }
+    var min = load64(w + DH_W_MIN);
+    var max = load64(w + DH_W_MAX);
+    if (at == way) { return dh__value_to(w, max); }
+    var step = load64(w + DH_W_STEP);
+    # The nearest stop to at / way of the range, in one division, so that it is rounded once.
+    var n = (2 * at * (max - min) / step + way) / (2 * way);
+    return dh__value_to(w, min + n * step);
+}
+
+# A press on `w`. 1 = it begins an edit.
+fn dh__value_press(w): i64 {
+    _dh_edit_on = 1;
+    _dh_edit_from = load64(w + DH_W_VALUE);
+    _dh_edit_moved = 0;
+    _dh_edit_at = 0;
+    if (dh_widget_kind(w) != DH_SLIDER) { return 1; }
+    # The knob is taken where it was pressed, and does not jump under the pointer. Beside it, it comes there.
+    var on = _dh_ptr_x - dh_widget_x(w);
+    var knob = dh_slider_knob(w);
+    _dh_edit_at = DH_SLIDER_KNOB / 2;
+    if (on >= knob && on < knob + DH_SLIDER_KNOB) { _dh_edit_at = on - knob; }
+    return dh__value_drag(w);
+}
+
+# The pointer moved while `w` is held.
+fn dh__value_drag(w): i64 {
+    if (_dh_edit_on == 0) { return 0; }
+    var kind = dh_widget_kind(w);
+    if (kind == DH_SLIDER) {
+        if (dh__slider_to(w, _dh_ptr_x - dh_widget_x(w) - _dh_edit_at) == 1) { _dh_edit_moved = 1; }
+        return 1;
+    }
+    if (kind == DH_NUMBER) {
+        if (_dh_edit_moved == 0) {
+            # A hand that trembles in a click drags nothing, and the value does not jump once it does.
+            var gone = _dh_ptr_x - _dh_press_x;
+            if (dh_abs(gone) < DH_DRAG_THRESHOLD) { return 1; }
+            _dh_edit_at = _dh_press_x + DH_DRAG_THRESHOLD;
+            if (gone < 0) { _dh_edit_at = _dh_press_x - DH_DRAG_THRESHOLD; }
+            _dh_edit_moved = 1;
+        }
+        dh__value_to(w, _dh_edit_from + (_dh_ptr_x - _dh_edit_at) * load64(w + DH_W_STEP));
+        return 1;
+    }
+    var d = _dh_ptr_y - _dh_press_y;
+    if (dh__divider_row(w) == 1) { d = _dh_ptr_x - _dh_press_x; }
+    if (load64(w + DH_W_SIDE) == DH_PANE_AFTER) { d = 0 - d; }
+    if (dh__value_to(w, _dh_edit_from + d) == 1) { _dh_edit_moved = 1; }
+    return 1;
+}
+
+# The button is let go of over whatever it is. 1 = an edit has ended that moved something, so this is no click.
+fn dh__value_release(): i64 {
+    if (_dh_edit_on == 0) { return 0; }
+    _dh_edit_on = 0;
+    if (dh_has_value(_dh_press) == 0) { return 0; }
+    if (load64(_dh_press + DH_W_VALUE) != _dh_edit_from) { dh_emit(_dh_press, DH_EV_DONE); }
+    return _dh_edit_moved;
+}
+
+# Ticks or unticks a CHECK for the user.
+fn dh__check_flip(w): i64 {
+    store64(w + DH_W_VALUE, load64(w + DH_W_VALUE) == 0);
+    return dh_emit(w, DH_EV_CHANGE);
+}
+
+# ---- by the keys ---------------------------------------------------
+
+# The value `n` steps on from where `w` is. A SLIDER that lies between two stops goes to the next one that way.
+fn dh__value_steps(w, n): i64 {
+    var v = load64(w + DH_W_VALUE);
+    var step = load64(w + DH_W_STEP);
+    if (dh_widget_kind(w) != DH_SLIDER) { return v + n * step; }
+    var min = load64(w + DH_W_MIN);
+    var at = (v - min) / step;
+    if (n < 0) { if (min + at * step != v) { at = at + 1; } }
+    return min + (at + n) * step;
+}
+
+# What a key without Ctrl, Alt or Super does to the focused `w`. 1 = it is a key for it.
+fn dh__value_key(w, sym): i64 {
+    var kind = dh_widget_kind(w);
+    var v = load64(w + DH_W_VALUE);
+    if (kind == DH_DIVIDER) {
+        # The keys along its way move the bar, whichever pane that makes larger.
+        var n = 0;
+        if (dh__divider_row(w) == 1) {
+            if (sym == DH_KEY_RIGHT) { n = 1; }
+            if (sym == DH_KEY_LEFT) { n = 0 - 1; }
+        } else {
+            if (sym == DH_KEY_DOWN) { n = 1; }
+            if (sym == DH_KEY_UP) { n = 0 - 1; }
+        }
+        if (n == 0) { return 0; }
+        if (load64(w + DH_W_SIDE) == DH_PANE_AFTER) { n = 0 - n; }
+        v = dh__value_steps(w, n);
+    } else {
+        if (kind == DH_NUMBER) { if (dh_key_is_activate(sym) == 1) { dh_emit(w, ACTIVATE); return 1; } }
+        if (sym == DH_KEY_RIGHT || sym == DH_KEY_UP) { v = dh__value_steps(w, 1); }
+        elif (sym == DH_KEY_LEFT || sym == DH_KEY_DOWN) { v = dh__value_steps(w, 0 - 1); }
+        elif (sym == DH_KEY_PGUP) { v = dh__value_steps(w, DH_VALUE_PAGE); }
+        elif (sym == DH_KEY_PGDN) { v = dh__value_steps(w, 0 - DH_VALUE_PAGE); }
+        elif (kind == DH_SLIDER && sym == DH_KEY_HOME) { v = load64(w + DH_W_MIN); }
+        elif (kind == DH_SLIDER && sym == DH_KEY_END) { v = load64(w + DH_W_MAX); }
+        else { return 0; }
+    }
+    if (dh__value_to(w, v) == 1) { dh_emit(w, DH_EV_DONE); }
+    return 1;
+}
+
+# ---- what is seen --------------------------------------------------
+
+# @public — writes the value of a NUMBER as it is shown into the 32 bytes at `buf`, with a NUL. How long it is.
+fn dh_number_text(w, buf): i64 {
+    store8(buf, 0);
+    if (w == 0) { return 0; }
+    var v = load64(w + DH_W_VALUE);
+    var decimals = load64(w + DH_W_DECIMALS);
+    var back[32];                      # the digits, the last one first
+    var n = 0;
+    var m = dh_abs(v);
+    while (m > 0 || n <= decimals) {
+        store8(&back + n, 48 + m % 10);
+        m = m / 10;
+        n = n + 1;
+    }
+    var at = 0;
+    if (v < 0) { store8(buf, 45); at = 1; }
+    while (n > 0) {
+        if (n == decimals) { store8(buf + at, 46); at = at + 1; }
+        n = n - 1;
+        store8(buf + at, load8(&back + n));
+        at = at + 1;
+    }
+    store8(buf + at, 0);
+    return at;
+}
+
+# Draws one of the four, but for a text of the app's, which is drawn as any widget's. ⛔ The accent is on the one
+# that has the keys, and on nothing else (accent_test, value_test).
+fn dh_draw_value(sds, w, font, clx, cly, clw, clh, ink): i64 {
+    var x = dh_widget_x(w);
+    var y = dh_widget_y(w);
+    var wide = dh_widget_w(w);
+    var high = dh_widget_h(w);
+    var kind = dh_widget_kind(w);
+    var keys = dh_has_keys(w);
+    if (kind == DH_SLIDER) {
+        var knob = dh_slider_knob(w);
+        var half = DH_SLIDER_KNOB / 2;
+        var ty = y + (high - 4) / 2;
+        dh_fill_rect_clip(sds, x + half, ty, wide - DH_SLIDER_KNOB, 4, dh_theme_line(), clx, cly, clw, clh);
+        dh_fill_rect_clip(sds, x + half, ty, knob, 4, dh_theme_mute(), clx, cly, clw, clh);
+        var kh = 16;
+        if (kh > high) { kh = high; }
+        if (keys == 1) { ink = dh_theme_accent(); }
+        return dh_fill_rect_clip(sds, x + knob, y + (high - kh) / 2, DH_SLIDER_KNOB, kh, ink, clx, cly, clw, clh);
+    }
+    if (kind == DH_CHECK) {
+        var by = y + (high - DH_CHECK_BOX) / 2;
+        var edge = dh_theme_mute();
+        if (keys == 1) { edge = dh_theme_accent(); }
+        dh_rect_clip(sds, x, by, DH_CHECK_BOX, DH_CHECK_BOX, edge, clx, cly, clw, clh);
+        if (dh_check_on(w) == 0) { return 0; }
+        return dh_fill_rect_clip(sds, x + 3, by + 3, DH_CHECK_BOX - 6, DH_CHECK_BOX - 6, ink, clx, cly, clw, clh);
+    }
+    if (kind == DH_NUMBER) {
+        if (keys == 1) { dh_rect_clip(sds, x, y, wide, high, dh_theme_accent(), clx, cly, clw, clh); }
+        if (dh_widget_text(w) != 0) { return 0; }
+        var text[32];
+        dh_number_text(w, &text);
+        var em = dh_widget_em(w);
+        var tx = x;
+        var spare = wide - 2 * dh_text_inset(font) - dh_text_width(font, &text, em);
+        if (spare > 0) { tx = x + spare / 2; }
+        return dh_draw_text_em(sds, font, &text, tx, y + (high - em) / 2, em, clx, cly, clw, clh, ink);
+    }
+    # A DIVIDER is a line in the middle of what can be grabbed, and lights up under the pointer.
+    var color = dh_theme_line();
+    if (dh_hover_get() == w || _dh_press == w) { color = dh_theme_mute(); }
+    if (keys == 1) { color = dh_theme_accent(); }
+    if (dh__divider_row(w) == 1) {
+        return dh_fill_rect_clip(sds, x + (wide - 2) / 2, y, 2, high, color, clx, cly, clw, clh);
+    }
+    return dh_fill_rect_clip(sds, x, y + (high - 2) / 2, wide, 2, color, clx, cly, clw, clh);
+}

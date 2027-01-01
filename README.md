@@ -1,6 +1,6 @@
 # dhancha
 
-Version: 0.17.0
+Version: 0.17.1
 
 **dhancha** (ढाँचा — Hindi/Sanskrit: *framework / structure / scaffold*)
 is a pure-Cyrius **client-side widget toolkit / desktop app framework**
@@ -12,7 +12,7 @@ spiritual extraction of puka's windowing code.
 It owns:
 
 - a retained-mode **widget tree** (`WINDOW` / `BOX` / `LABEL` / `BUTTON` / `TEXTINPUT` / `LIST` /
-  `CANVAS` / `PROGRESS` / `GRID` / `COMBO` / `TREE`, plus MENU and SHEET composed from an overlay layer),
+  `CANVAS` / `PROGRESS` / `GRID` / `COMBO` / `TREE` / `SLIDER` / `NUMBER` / `CHECK` / `DIVIDER`, plus MENU and SHEET composed from an overlay layer),
 - **layout** (flexbox-style `BOX_V` / `BOX_H` — grow / shrink, padding, gap, cross-axis alignment —
   and intrinsic measure),
 - an **event loop** and **input dispatch** — keyboard / pointer / scroll, focus + `Tab` traversal,
@@ -40,7 +40,7 @@ compositor composites onto the screen over the native display protocol.
   Wayland is refused, not ported.
 - **Filed issues** — [`docs/development/issues/`](docs/development/issues/) while open,
   [`issues/archived/`](docs/development/issues/archived/) once a release addresses them.
-- **The gates** — `programs/*_test.cyr`, twenty-nine self-checking RUN suites; CI runs them all, plus
+- **The gates** — `programs/*_test.cyr`, thirty self-checking RUN suites; CI runs them all, plus
   lint / fmt / vet / distlib / sidecar.
 
 ## Place in the stack

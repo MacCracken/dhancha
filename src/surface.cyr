@@ -742,6 +742,7 @@ fn dh_draw_widget_ink(sds, wgt, font, clx, cly, clw, clh, ink, forced): i64 {
         bcol = DH_BORDER_NONE;
         if (dh_widget_kind(wgt) == BUTTON) { bcol = dh_theme_line(); }
         if (dh_widget_kind(wgt) == COMBO) { bcol = dh_theme_line(); }
+        if (dh_widget_kind(wgt) == DH_NUMBER) { bcol = dh_theme_line(); }
     }
     if (bcol != DH_BORDER_NONE) {
         dh_rect_clip(sds, x, y, w, h, bcol, clx, cly, clw, clh);
@@ -755,6 +756,9 @@ fn dh_draw_widget_ink(sds, wgt, font, clx, cly, clw, clh, ink, forced): i64 {
     # same ordering reason the CANVAS arm sits before its children.
     if (dh_widget_kind(wgt) == PROGRESS) {
         dh_draw_progress(sds, wgt, x, y, w, h, clx, cly, clw, clh);
+    }
+    if (dh_has_value(wgt) == 1 || dh_widget_kind(wgt) == DH_CHECK) {
+        dh_draw_value(sds, wgt, font, clx, cly, clw, clh, ink);
     }
     if (dh_widget_kind(wgt) == TEXTINPUT) {
         dh_draw_field(sds, wgt, font, clx, cly, clw, clh, ink);

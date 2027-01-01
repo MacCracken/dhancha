@@ -57,7 +57,7 @@ enum DhEventKind {
     POINTER_SCROLL = 14;
     # 0.13.1 — synthesized, all three. Prefixed, where the names above are bare, because these are words an
     # app is likely to have a use for itself.
-    DH_EV_CHANGE    = 15;   # a TEXTINPUT's text, or the choice of a LIST, GRID, COMBO or TREE, changed by input
+    DH_EV_CHANGE    = 15;   # input changed a TEXTINPUT's text, a value, or the choice of a LIST, GRID, COMBO or TREE
     DH_EV_FOCUS_IN  = 16;   # input moved the keyboard focus to this widget
     DH_EV_FOCUS_OUT = 17;   # ... and away from this one
     # 0.14.0 — text that was asked for with `dh_paste_ask` is there: `a` = its bytes, `b` = how many. A source hands
@@ -67,6 +67,9 @@ enum DhEventKind {
     # 0.16.0 — input opened a node of a TREE (`b` = 1) or closed it (0); `a` = the app's number for it. An app that
     # reads what is below a node when it is wanted reads it now.
     DH_EV_TOGGLE    = 19;
+    # An edit of a SLIDER, NUMBER or DIVIDER is over, and its value is not the one that the edit began with: the
+    # button was let go of, or a key was pressed. DH_EV_CHANGE comes for each value on the way there.
+    DH_EV_DONE      = 20;
 }
 
 # Well-known key codes the toolkit acts on itself (values are ASCII /
@@ -302,6 +305,7 @@ fn dh_reset_input(): i64 {
     _dh_click_key = 0;
     _dh_paste_for = 0;
     _dh_paste_key = 0;
+    _dh_edit_on = 0;
     dh_combo_forget();
     return DHANCHA_OK;
 }
@@ -720,7 +724,8 @@ fn dh_pointer_release(target): i64 {
 #            backward) instead moves focus and is toolkit-consumed;
 #            Enter/Return/Space on a focused BUTTON also synthesizes ACTIVATE.
 #            A key no handler took edits a TEXTINPUT, moves the selection of a
-#            LIST, GRID or TREE (Enter / Space there is ACTIVATE), or opens a COMBO.
+#            LIST, GRID or TREE (Enter / Space there is ACTIVATE), opens a COMBO,
+#            or moves or ticks what value.cyr has.
 #   FOCUS -> the focused widget.
 #   POINTER_MOVE -> updates the tracked pointer position, hit-tests there,
 #            and emits POINTER_ENTER/LEAVE on hover boundary crossings.
@@ -737,7 +742,7 @@ fn dh_pointer_release(target): i64 {
 # The resolved target is stamped into ev, then the raw event PROPAGATES
 # (capture root->target, then bubble target->root). Higher-level events
 # (ENTER/LEAVE, ACTIVATE, DRAG_START/MOVE/DROP/END, and from 0.13.1
-# DH_EV_CHANGE and DH_EV_FOCUS_IN/OUT, from 0.16.0 DH_EV_TOGGLE) are synthesized around it.
+# DH_EV_CHANGE and DH_EV_FOCUS_IN/OUT, from 0.16.0 DH_EV_TOGGLE, and DH_EV_DONE) are synthesized around it.
 # Returns DHANCHA_OK.
 fn dh_dispatch(root, ev): i64 {
     if (root == 0) { return DHANCHA_ERR_BAD_WIDGET; }
@@ -827,13 +832,26 @@ fn dh__dispatch(root, ev): i64 {
         # A press held in a field and moved selects, also past the field's edge.
         if (_dh_press != 0) {
             if (dh_text_editable(_dh_press) == 1) { dh_text_drag_to(_dh_press, _dh_ptr_x); }
+            if (dh_has_value(_dh_press) == 1) { dh__value_drag(_dh_press); }
         }
     }
     if (kind == POINTER_BTN) {
         if (dh_event_b(ev) == 1) {
             if (dh_event_consumed(ev) == 0) { dh__pressed(target, dh_event_a(ev)); }
         }
-        if (dh_event_b(ev) == 0) { dh_pointer_release(target); }
+        if (dh_event_b(ev) == 0) {
+            var edited = dh__value_release();
+            if (edited == 1 && _dh_drag_src == 0) {
+                _dh_press = 0;
+                _dh_press_key = 0;
+            } else {
+                # A click on a CHECK ticks it, and is then a click like any other.
+                if (target != 0 && target == _dh_press && _dh_drag_src == 0 && dh_event_consumed(ev) == 0) {
+                    if (dh_widget_kind(target) == DH_CHECK && dh_event_a(ev) == 1) { dh__check_flip(target); }
+                }
+                dh_pointer_release(target);
+            }
+        }
     }
     if (kind == POINTER_SCROLL) {
         if (dh_event_consumed(ev) == 0) {
@@ -899,6 +917,10 @@ fn dh__pressed(target, button): i64 {
     }
     if (dh_text_editable(target) == 1) { return dh_text_press_at(target, _dh_ptr_x, _dh_clicks); }
     if (dh_widget_kind(target) == COMBO) { return dh_combo_toggle(target); }
+    if (dh_has_value(target) == 1) {
+        if (button != 1) { return 0; }
+        return dh__value_press(target);
+    }
     var lst = dh__up_to(target, LIST);
     if (lst != 0) {
         var row = dh_list_index_at(lst, _dh_ptr_x, _dh_ptr_y);
@@ -953,6 +975,14 @@ fn dh__key_acts(w, sym, mods): i64 {
         if (dh_key_is_activate(sym) == 0) { return dh_tree_key(w, sym, mods); }
         var on: i64[1];
         if (dh__tree_on(dh_tree_state(w), &on) == DH_TREE_NONE) { return 0; }
+        dh_emit(w, ACTIVATE);
+        return 1;
+    }
+    if (dh_has_value(w) == 1 || kind == DH_CHECK) {
+        if ((mods & (DH_MOD_CTRL | DH_MOD_ALT | DH_MOD_SUPER)) != 0) { return 0; }
+        if (kind != DH_CHECK) { return dh__value_key(w, sym); }
+        if (dh_key_is_activate(sym) == 0) { return 0; }
+        dh__check_flip(w);
         dh_emit(w, ACTIVATE);
         return 1;
     }

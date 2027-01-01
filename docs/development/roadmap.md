@@ -1,6 +1,6 @@
 # dhancha — Roadmap
 
-> **Last updated:** 2027-01-01, at **0.17.0**.
+> **Last updated:** 2027-01-01, at **0.17.1**.
 >
 > This file tracks **forward-facing work only**. A finished item leaves. What already shipped is in
 > [`CHANGELOG.md`](../../CHANGELOG.md), release by release, with the measurement each claim rests

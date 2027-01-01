@@ -1,0 +1,646 @@
+# programs/value_test.cyr — RUN test for value.cyr: SLIDER, NUMBER, DIVIDER and CHECK, by the mouse and by the keys,
+# what an app hears of it, and what is seen. The stops of a slider are held against a slow second copy of the rule.
+# Exit code = failed checks.
+
+include "src/lib.cyr"
+
+var g_fails = 0;
+var g_checks = 0;
+
+fn say(s): i64 { return print(s, strlen(s)); }
+
+fn check(got, want, what): i64 {
+    g_checks = g_checks + 1;
+    if (got == want) { return 0; }
+    g_fails = g_fails + 1;
+    say("  value_test: ");
+    say(what);
+    say(": got ");
+    fmt_int(got);
+    say(" want ");
+    fmt_int(want);
+    say("\n");
+    return 1;
+}
+
+# ---- the app: a root, what it heard, and the input it is given -----------------------------------------------------
+
+var g_root = 0;
+var g_changes = 0;
+var g_dones = 0;
+var g_clicks = 0;
+var g_order = 0;                       # the kinds heard, two digits each, the last one at the right
+
+fn heard(w, ev): i64 {
+    var kind = dh_event_kind(ev);
+    if (kind == DH_EV_CHANGE) { g_changes = g_changes + 1; }
+    if (kind == DH_EV_DONE) { g_dones = g_dones + 1; }
+    if (kind == ACTIVATE) { g_clicks = g_clicks + 1; }
+    if (kind == DH_EV_CHANGE || kind == DH_EV_DONE || kind == ACTIVATE) { g_order = g_order * 100 + kind; }
+    return 0;
+}
+fn quiet(): i64 { g_changes = 0; g_dones = 0; g_clicks = 0; g_order = 0; return 0; }
+
+# A new root of this layout, with nothing focused or held.
+fn fresh(layout): i64 {
+    dh_reset_input();
+    quiet();
+    g_root = dh_widget_new(WINDOW);
+    dh_widget_set_layout(g_root, layout);
+    return g_root;
+}
+fn put(w, x, y, wide, high): i64 {
+    dh_widget_set_pref(w, wide, high);
+    dh_widget_set_offset(w, x, y);
+    dh_widget_set_handler(w, &heard);
+    dh_widget_add_child(g_root, w);
+    return w;
+}
+fn lay(): i64 { return dh_layout_apply(g_root, 400, 300); }
+
+fn send(kind, a, b): i64 {
+    var store: i64[7];
+    var ev = dh_event_init(&store, kind);
+    dh_event_set_payload(ev, a, b);
+    dh_dispatch(g_root, ev);
+    lay();
+    return dh_event_consumed(ev);
+}
+fn move(x, y): i64 { return send(POINTER_MOVE, x, y); }
+fn down(): i64 { return send(POINTER_BTN, 1, 1); }
+fn up(): i64 { return send(POINTER_BTN, 1, 0); }
+fn key(sym): i64 { return send(KEY, sym, 0); }
+fn press_at(x, y): i64 { move(x, y); return down(); }
+
+# A slider whose knob has 100 px to go, at (20, 10).
+fn slider(min, max): i64 {
+    fresh(NONE);
+    var s = put(dh_slider_new(min, max), 20, 10, 110, 20);
+    lay();
+    return s;
+}
+
+# ---- making them, and setting them ---------------------------------------------------------------------------------
+
+fn t_values(): i64 {
+    check(dh_slider_new(5, 4), 0, "no slider from 5 to 4");
+    check(dh_slider_new(0, DH_SLIDER_RANGE_MOST + 1), 0, "nor one with too wide a range");
+    check(dh_number_new(19), 0, "nor a number with 19 decimals");
+    check(dh_divider_new(DH_PANE_BEFORE, 10, 20, 10), 0, "nor a divider from 20 to 10");
+    var s = dh_slider_new(0 - 5, 5);
+    check(dh_value(s), 0 - 5, "a slider begins at its least");
+    check(dh_value_set(s, 3), DHANCHA_OK, "it is set");
+    check(dh_value_set(s, 9), DHANCHA_ERR_BAD_ARG, "beyond its most it says so");
+    check(dh_value(s), 5, "and is at the most");
+    check(dh_value_set_range(s, 0, 2), DHANCHA_OK, "other bounds");
+    check(dh_value(s), 2, "take the value along");
+    check(dh_value_set_range(s, 3, 2), DHANCHA_ERR_BAD_ARG, "bounds the wrong way round are refused");
+    check(load64(s + DH_W_MIN), 0, "and the old ones stay");
+    check(dh_value_set_step(s, 0), DHANCHA_ERR_BAD_ARG, "no step of 0");
+    var n = dh_number_new(0);
+    check(dh_value(n), 0, "a number begins at 0");
+    check(dh_value_set(n, 0 - 7), DHANCHA_OK, "and goes below it");
+    var l = dh_widget_new(LABEL);
+    check(dh_value_set(l, 1), DHANCHA_ERR_BAD_WIDGET, "a label has no value");
+    check(dh_value(l), 0, "and says 0");
+    check(dh_value(0), 0, "nothing has none either");
+    check(dh_check_set(s, 1), DHANCHA_ERR_BAD_WIDGET, "a slider isn't ticked");
+    return 0;
+}
+
+# ---- a slider by the mouse -----------------------------------------------------------------------------------------
+
+fn t_slider(): i64 {
+    var s = slider(0, 100);
+    dh_value_set(s, 30);
+    check(g_changes, 0, "what the app sets it does not hear of");
+    check(dh_slider_knob(s), 30, "30 of 100 is 30 px along");
+    # On the knob: nothing jumps, and letting go is a click.
+    press_at(20 + 30 + 9, 20);
+    check(dh_value(s), 30, "a press on the knob's right edge moves nothing");
+    move(20 + 30 + 9, 25);
+    check(dh_value(s), 30, "nor does moving along it");
+    up();
+    check(g_order, ACTIVATE, "and letting go is a click, and no edit");
+    check(dh_focus_get(), s, "it has the keys now");
+    # Beside it: the knob comes to the pointer.
+    quiet();
+    press_at(20 + 65, 20);
+    check(dh_value(s), 60, "a press beside the knob puts its middle there");
+    move(20 + 75, 20);
+    check(dh_value(s), 70, "it follows");
+    move(20 + 500, 200);
+    check(dh_value(s), 100, "past the end it stops at the most");
+    move(0 - 300, 20);
+    check(dh_value(s), 0, "past the beginning at the least");
+    move(20 + 45, 20);
+    check(dh_value(s), 40, "and coming back it is under the pointer again");
+    check(g_dones, 0, "the edit goes on");
+    up();
+    check(g_dones, 1, "let go, it is over, once");
+    check(g_clicks, 0, "and was no click");
+    check(g_changes, 5, "a change for each other value");
+    move(20 + 90, 20);
+    check(dh_value(s), 40, "the pointer alone moves nothing");
+    # There and back again is no edit.
+    quiet();
+    press_at(20 + 45, 20);
+    move(20 + 80, 20);
+    move(20 + 45, 20);
+    up();
+    check(dh_value(s), 40, "back where it was");
+    check(g_dones, 0, "nothing was edited");
+    check(g_clicks, 0, "and it was no click either");
+    # Another button
+    quiet();
+    move(20 + 95, 20);
+    send(POINTER_BTN, 3, 1);
+    move(20 + 10, 20);
+    check(dh_value(s), 40, "the right button is the app's");
+    send(POINTER_BTN, 3, 0);
+    return 0;
+}
+
+# rust (salai 0.5.0) personality_panel.rs: a_held_slider_keeps_its_level
+fn t_levels(): i64 {
+    var s = slider(0, 4);
+    var seen = 0;
+    var x = 20;
+    while (x < 130) {
+        press_at(x, 20);
+        var level = dh_value(s);
+        seen = seen | (1 << level);
+        move(x, 20);
+        move(x, 21);
+        move(x, 20);
+        check(dh_value(s), level, "held still, it keeps its level");
+        up();
+        x = x + 3;
+    }
+    check(seen, 31, "each of the five can be reached");
+    return 0;
+}
+
+# More values than pixels, and bounds that lie far apart.
+fn t_wide(): i64 {
+    var s = slider(0, 1000000000000);
+    dh_value_set(s, 123456789012);
+    check(dh_slider_knob(s), 12, "12.3 px is shown at 12");
+    press_at(20 + 12 + 5, 20);
+    move(20 + 12 + 5, 22);
+    check(dh_value(s), 123456789012, "holding the knob loses none of its digits");
+    move(20 + 13 + 5, 22);
+    check(dh_value(s), 130000000000, "a pixel on it is 13 of 100");
+    up();
+    s = slider(0 - 8796093022208, 8796093022208);
+    press_at(20 + 50 + 5, 20);
+    up();
+    check(dh_value(s), 0, "the middle of 2^44 is 0");
+    press_at(20 + 109, 20);
+    up();
+    check(dh_value(s), 8796093022208, "and its end is its end");
+    # Too narrow for its own knob
+    fresh(NONE);
+    s = put(dh_slider_new(0, 9), 0, 0, 8, 20);
+    lay();
+    press_at(4, 4);
+    move(7, 4);
+    up();
+    check(dh_value(s), 0, "a slider without a way moves nothing");
+    s = slider(3, 3);
+    press_at(20 + 70, 20);
+    up();
+    check(dh_value(s), 3, "nor one from 3 to 3");
+    return 0;
+}
+
+# The stop nearest to `at` of `way`, by looking at all of them: twice the distance times `way`, without a division.
+fn nearest(min, max, step, at, way): i64 {
+    if (at == way) { return max; }
+    var best = min;
+    var apart = 0 - 1;
+    var n = 0;
+    loop {
+        var v = min + n * step;
+        if (v > max) { v = max; }
+        var d = dh_abs((min + n * step - min) * way - at * (max - min));
+        # Of two that are as near the upper one counts.
+        if (apart < 0 || d <= apart) { apart = d; best = v; }
+        if (min + n * step >= max) { return best; }
+        n = n + 1;
+    }
+    return best;
+}
+
+fn t_stops(): i64 {
+    var seed = 88172645463325252;
+    var i = 0;
+    var wrong = 0;
+    var tried = 0;
+    while (i < 400) {
+        seed = seed ^ (seed << 13);
+        seed = seed ^ (seed >> 7);
+        seed = seed ^ (seed << 17);
+        var r = seed & 0xFFFFFFFFFFFF;
+        var min = r % 400 - 200;
+        var max = min + 1 + (r >> 10) % 300;
+        var step = 1 + (r >> 20) % 40;
+        fresh(NONE);
+        var s = put(dh_slider_new(min, max), 0, 0, 10 + 1 + (r >> 28) % 200, 20);
+        dh_value_set_step(s, step);
+        lay();
+        var way = dh_widget_w(s) - 10;
+        var at = (r >> 36) % (way + 1);
+        var before = dh_slider_knob(s);
+        press_at(at + 5, 5);
+        # A press on the knob, which is at the left, moves nothing.
+        if (at + 5 >= before + 10) {
+            tried = tried + 1;
+            if (dh_value(s) != nearest(min, max, step, at, way)) { wrong = wrong + 1; }
+        }
+        up();
+        i = i + 1;
+    }
+    check(wrong, 0, "each place goes to the nearest stop");
+    check(tried > 300, 1, "and enough of them were tried");
+    return 0;
+}
+
+# ---- by the keys ---------------------------------------------------------------------------------------------------
+
+fn t_keys(): i64 {
+    var s = slider(0, 100);
+    dh_value_set_step(s, 7);
+    dh_value_set(s, 30);
+    dh_focus_set(s);
+    check(key(DH_KEY_RIGHT), 1, "Right is for it");
+    check(dh_value(s), 35, "and goes to the next stop, from between two");
+    check(g_order, DH_EV_CHANGE * 100 + DH_EV_DONE, "a change, and then it is done");
+    dh_value_set(s, 30);
+    key(DH_KEY_LEFT);
+    check(dh_value(s), 28, "Left to the one before");
+    key(DH_KEY_DOWN);
+    check(dh_value(s), 21, "from a stop a whole step");
+    key(DH_KEY_PGUP);
+    check(dh_value(s), 91, "Page Up is ten");
+    key(DH_KEY_PGUP);
+    check(dh_value(s), 100, "as far as it goes");
+    key(DH_KEY_LEFT);
+    check(dh_value(s), 98, "and back to the last stop");
+    key(DH_KEY_HOME);
+    check(dh_value(s), 0, "Home");
+    quiet();
+    check(key(DH_KEY_LEFT), 1, "at the least Left is still for it");
+    check(g_changes + g_dones, 0, "but nothing is heard");
+    key(DH_KEY_END);
+    check(dh_value(s), 100, "End");
+    check(send(KEY, DH_KEY_LEFT, DH_MOD_CTRL), 0, "with Ctrl a key is the app's");
+    check(key(65), 0, "and a letter is, too");
+    check(dh_value(s), 100, "neither moved it");
+    return 0;
+}
+
+# ---- a number ------------------------------------------------------------------------------------------------------
+
+fn shows(v, decimals, want): i64 {
+    var n = dh_number_new(decimals);
+    dh_value_set(n, v);
+    var buf[32];
+    var len = dh_number_text(n, &buf);
+    check(streq(&buf, want), 1, want);
+    return check(len, strlen(want), "and how long that is");
+}
+
+fn t_number(): i64 {
+    shows(0, 0, "0");
+    shows(0, 3, "0.000");
+    shows(150, 2, "1.50");
+    shows(5, 2, "0.05");
+    shows(0 - 5, 2, "-0.05");
+    shows(0 - 1234, 0, "-1234");
+    shows(DH_NUMBER_MOST, 0, "1152921504606846976");
+    shows(0 - DH_NUMBER_MOST, 18, "-1.152921504606846976");
+
+    fresh(NONE);
+    var n = put(dh_number_new(1), 20, 10, 80, 24);
+    dh_value_set_range(n, 0 - 40, 40);
+    lay();
+    press_at(60, 20);
+    move(63, 20);
+    check(dh_value(n), 0, "3 px are a hand that trembles");
+    up();
+    check(g_order, ACTIVATE, "and letting go is a click");
+    quiet();
+    press_at(60, 20);
+    move(64, 20);
+    check(dh_value(n), 0, "at 4 px the drag begins, without a jump");
+    move(65, 20);
+    check(dh_value(n), 1, "and then it is a step for each");
+    move(62, 20);
+    check(dh_value(n), 0 - 2, "back past where it began");
+    move(300, 250);
+    check(dh_value(n), 40, "no farther than its most");
+    move(74, 20);
+    check(dh_value(n), 10, "and back under the pointer at once");
+    up();
+    check(g_dones * 10 + g_clicks, 10, "one edit, and no click");
+    # One event or many: the same.
+    dh_value_set(n, 0);
+    press_at(60, 20);
+    move(40, 20);
+    up();
+    check(dh_value(n), 0 - 16, "20 px to the left at once");
+    dh_value_set(n, 0);
+    press_at(60, 20);
+    var x = 59;
+    while (x >= 40) { move(x, 20); x = x - 1; }
+    up();
+    check(dh_value(n), 0 - 16, "and one by one");
+    quiet();
+    check(key(DH_KEY_ENTER), 1, "Enter is for it");
+    check(g_order, ACTIVATE, "and asks the app to let somebody type");
+    key(DH_KEY_UP);
+    key(DH_KEY_PGDN);
+    check(dh_value(n), 0 - 25, "one up and ten down");
+    check(key(DH_KEY_HOME), 0, "Home is not for a number");
+    return 0;
+}
+
+# ---- a divider -----------------------------------------------------------------------------------------------------
+
+fn pane(size, flex): i64 {
+    var p = dh_widget_new(BOX);
+    dh_widget_set_pref(p, size, size);
+    dh_widget_set_flex(p, flex);
+    dh_widget_add_child(g_root, p);
+    return p;
+}
+fn bar(side, size, min, max): i64 {
+    var d = dh_divider_new(side, size, min, max);
+    dh_widget_set_handler(d, &heard);
+    dh_widget_add_child(g_root, d);
+    return d;
+}
+
+fn t_divider(): i64 {
+    # Sideways, and the pane before it is the one that is sized.
+    fresh(BOX_H);
+    var left = pane(100, 0);
+    var d = bar(DH_PANE_BEFORE, 100, 50, 200);
+    var right = pane(0, 1);
+    lay();
+    check(dh_widget_x(d), 100, "it stands behind the pane");
+    check(dh_widget_w(d), 6, "6 px wide");
+    check(dh_widget_h(d), 300, "and as high as the box");
+    press_at(103, 150);
+    move(133, 10);
+    check(dh_widget_w(left), 130, "30 px to the right make the left pane wider");
+    check(dh_widget_w(right), 400 - 130 - 6, "and the other one takes up the rest");
+    check(dh_widget_x(d), 130, "the bar is where the pointer has it");
+    move(390, 10);
+    check(dh_widget_w(left), 200, "no wider than its most");
+    move(5, 10);
+    check(dh_widget_w(left), 50, "nor narrower than its least");
+    move(113, 10);
+    up();
+    check(dh_value(d), 110, "the value is the pane's size");
+    check(g_dones, 1, "one edit");
+    dh_focus_set(d);
+    key(DH_KEY_RIGHT);
+    check(dh_widget_w(left), 118, "a key moves it by 8");
+    check(key(DH_KEY_UP), 0, "Up is not for it");
+
+    # Downwards, with the pane behind it, as the panel at the bottom of an editor. It has no most.
+    fresh(BOX_V);
+    var top = pane(0, 1);
+    d = bar(DH_PANE_AFTER, 100, 40, 0);
+    var bottom = pane(100, 0);
+    lay();
+    press_at(200, 300 - 100 - 3);
+    move(200, 300 - 100 - 3 - 50);
+    check(dh_widget_h(bottom), 150, "50 px up make the lower pane higher");
+    move(200, 0 - 500);
+    check(dh_widget_h(bottom), 294, "it goes as far as there is room");
+    check(dh_widget_y(d), 0, "and the bar stays in the window");
+    check(dh_widget_h(top), 0, "with nothing left above it");
+    up();
+    dh_focus_set(d);
+    key(DH_KEY_DOWN);
+    check(dh_widget_h(bottom), 286, "Down moves the bar down, so the lower pane is lower");
+    # A window that is lower than the least size
+    dh_layout_apply(g_root, 400, 30);
+    check(dh__value_clamp(d, 100), 40, "without room for it the least size stays");
+    return 0;
+}
+
+# ---- a check -------------------------------------------------------------------------------------------------------
+
+fn t_check(): i64 {
+    fresh(NONE);
+    var c = put(dh_check_new("Grid"), 20, 10, 100, 20);
+    lay();
+    press_at(90, 20);
+    check(dh_check_on(c), 0, "a press alone ticks nothing");
+    up();
+    check(dh_check_on(c), 1, "a click on the text does");
+    check(g_order, DH_EV_CHANGE * 100 + ACTIVATE, "the app hears of the change, and of the click");
+    press_at(25, 20);
+    move(300, 200);
+    up();
+    check(dh_check_on(c), 1, "let go elsewhere, it stays");
+    move(25, 20);
+    send(POINTER_BTN, 3, 1);
+    send(POINTER_BTN, 3, 0);
+    check(dh_check_on(c), 1, "the right button ticks nothing");
+    quiet();
+    check(key(DH_KEY_SPACE), 1, "Space is for it");
+    check(dh_check_on(c), 0, "and unticks it");
+    check(g_order, DH_EV_CHANGE * 100 + ACTIVATE, "as a click does");
+    check(key(DH_KEY_RIGHT), 0, "an arrow is not");
+    dh_check_set(c, 5);
+    check(dh_check_on(c), 1, "ticked is 1, whatever it was set with");
+    return 0;
+}
+
+# ---- a tree that is made anew for every frame ----------------------------------------------------------------------
+
+var g_value = 30;                      # what the app keeps
+
+fn frame(with_key): i64 {
+    dh_frame_begin();
+    g_root = dh_widget_new(WINDOW);
+    dh_widget_set_layout(g_root, NONE);
+    var s = put(dh_slider_new(0, 100), 20, 10, 110, 20);
+    dh_value_set(s, g_value);
+    if (with_key == 1) { dh_widget_set_key(s, 77); }
+    dh_rebind_input(g_root);
+    lay();
+    return s;
+}
+fn framed(kind, a, b, with_key): i64 {
+    var s = frame(with_key);
+    send(kind, a, b);
+    g_value = dh_value(s);
+    return g_value;
+}
+
+fn t_arena(): i64 {
+    dh_reset_input();
+    quiet();
+    dh_frame_arena_set(arena_new_growable(65536));
+    framed(POINTER_MOVE, 20 + 35, 20, 1);
+    framed(POINTER_BTN, 1, 1, 1);
+    framed(POINTER_MOVE, 20 + 55, 20, 1);
+    framed(POINTER_MOVE, 20 + 65, 20, 1);
+    check(g_value, 60, "with a key a drag goes on from frame to frame");
+    framed(POINTER_BTN, 1, 0, 1);
+    check(g_dones, 1, "and the app hears when it is over");
+    framed(KEY, DH_KEY_RIGHT, 0, 1);
+    check(g_value, 61, "the keys find it, too");
+    dh_reset_input();
+    quiet();
+    framed(POINTER_MOVE, 20 + 95, 20, 0);
+    framed(POINTER_BTN, 1, 1, 0);
+    check(g_value, 90, "without one a press still counts");
+    framed(POINTER_MOVE, 20 + 15, 20, 0);
+    check(g_value, 90, "but there is no drag");
+    framed(POINTER_BTN, 1, 0, 0);
+    dh_frame_arena_set(0);
+    dh_reset_input();
+    return 0;
+}
+
+# ---- what is seen --------------------------------------------------------------------------------------------------
+
+fn count(sds, x0, y0, x1, y1, color): i64 {
+    var n = 0;
+    var y = y0;
+    while (y < y1) {
+        var x = x0;
+        while (x < x1) { if (sd_surface_pixel_at(sds, x, y) == color) { n = n + 1; } x = x + 1; }
+        y = y + 1;
+    }
+    return n;
+}
+fn in_box(sds, w, color): i64 {
+    var x = dh_widget_x(w);
+    var y = dh_widget_y(w);
+    return count(sds, x, y, x + dh_widget_w(w), y + dh_widget_h(w), color);
+}
+
+fn t_seen(theme): i64 {
+    rupa_theme_set_active_name(theme);
+    fresh(BOX_V);
+    dh_widget_set_bg(g_root, dh_theme_bg());
+    var of: i64[4];
+    of[0] = dh_slider_new(0, 100);
+    dh_value_set(of[0], 30);
+    dh_widget_set_pref(of[0], 110, 20);
+    of[1] = dh_check_new("Grid");
+    dh_widget_set_pref(of[1], 110, 20);
+    of[2] = dh_number_new(2);
+    dh_value_set(of[2], 150);
+    dh_widget_set_pref(of[2], 110, 24);
+    of[3] = dh_divider_new(DH_PANE_BEFORE, 24, 0, 0);
+    for (var i = 0; i < 4; i += 1) {
+        dh_widget_set_align(of[i], ALIGN_START);
+        if (i == 3) { dh_widget_set_align(of[i], ALIGN_STRETCH); }
+        dh_widget_add_child(g_root, of[i]);
+    }
+    lay();
+    var surf = dh_surface_new(400, 300);
+    dh_surface_set_root(surf, g_root);
+    var sds = dh_surface_render(surf, 0);
+    check(count(sds, 0, 0, 400, 300, dh_theme_accent()), 0, "nothing has the keys, and there is no accent");
+    # The slider: 30 px are done, the knob is behind them, and 70 are to come. The knob covers 5 on each side.
+    check(count(sds, 0, 8, 110, 9, dh_theme_mute()), 25, "what is done, up to the knob");
+    check(count(sds, 30, 2, 40, 18, dh_theme_ink()), 160, "the knob, 10 by 16");
+    check(count(sds, 0, 8, 110, 9, dh_theme_line()), 65, "what is to come");
+    check(count(sds, 105, 0, 400, 20, dh_theme_line()), 0, "and nothing past its end");
+    # The check: an empty box, and a full one.
+    check(count(sds, 0, 20, 14, 40, dh_theme_ink()), 0, "not ticked, the box is empty");
+    check(count(sds, 0, 23, 14, 37, dh_theme_mute()), 52, "its edge, 14 by 14");
+    check(count(sds, 18, 20, 110, 40, dh_theme_ink()) > 20, 1, "its text is behind the box");
+    dh_check_set(of[1], 1);
+    sds = dh_surface_render(surf, 0);
+    check(count(sds, 0, 20, 14, 40, dh_theme_ink()), 64, "ticked, 8 by 8 are full");
+    # The number, in the middle of its box: four cells of 9 px in 110 are 37 to 73.
+    var ink_left = count(sds, 1, 41, 37, 63, dh_theme_ink());
+    var ink_right = count(sds, 73, 41, 109, 63, dh_theme_ink());
+    check(ink_left + ink_right, 0, "a short number is in the middle");
+    check(count(sds, 37, 41, 46, 63, dh_theme_ink()) > 5, 1, "its first digit is at the left of that");
+    check(count(sds, 64, 41, 73, 63, dh_theme_ink()) > 5, 1, "and its last one at the right");
+    # The divider lights up under the pointer.
+    check(count(sds, 0, 64, 400, 70, dh_theme_line()), 800, "a line of 2 px across");
+    move(200, 66);
+    sds = dh_surface_render(surf, 0);
+    check(count(sds, 0, 64, 400, 70, dh_theme_mute()), 800, "and brighter under the pointer");
+    for (var i = 0; i < 4; i += 1) {
+        dh_focus_set(of[i]);
+        sds = dh_surface_render(surf, 0);
+        var all = count(sds, 0, 0, 400, 300, dh_theme_accent());
+        check(all > 0, 1, "the one with the keys has the accent");
+        check(in_box(sds, of[i], dh_theme_accent()), all, "and nobody else");
+    }
+    dh_window_focus_set(0);
+    sds = dh_surface_render(surf, 0);
+    check(count(sds, 0, 0, 400, 300, dh_theme_accent()), 0, "in a window without the keys nobody has it");
+    dh_window_focus_set(1);
+    # A text of the app's in place of the number
+    dh_focus_set(0);
+    dh_widget_set_text(of[2], "");
+    sds = dh_surface_render(surf, 0);
+    check(count(sds, 1, 41, 109, 63, dh_theme_ink()), 0, "an app's text is shown instead");
+    # Cut at the box that they are in
+    var clip = sd_surface_new(400, 300);
+    dh_draw_widget(clip, of[0], 0, 0, 0, 33, 300);
+    check(count(clip, 33, 0, 400, 300, dh_theme_ink()), 0, "nothing is drawn beyond the clip");
+    check(count(clip, 30, 0, 33, 300, dh_theme_ink()), 48, "and up to it all is");
+    return 0;
+}
+
+# A frame costs the heap nothing.
+fn t_heap(): i64 {
+    fresh(BOX_V);
+    var n = dh_number_new(2);
+    dh_widget_add_child(g_root, n);
+    dh_widget_add_child(g_root, dh_check_new("Grid"));
+    dh_widget_add_child(g_root, dh_slider_new(0, 9));
+    lay();
+    var surf = dh_surface_new(400, 300);
+    dh_surface_set_root(surf, g_root);
+    dh_surface_render(surf, 0);
+    var before = alloc_used();
+    for (var i = 0; i < 50; i += 1) { dh_value_set(n, i * 1000); move(i, 10); dh_surface_render(surf, 0); }
+    return check(alloc_used() - before, 0, "50 frames and 50 events take no memory");
+}
+
+fn main(): i64 {
+    alloc_init();
+    rupa_theme_set_active_name("mudra-dark");
+    t_values();
+    t_slider();
+    t_levels();
+    t_wide();
+    t_stops();
+    t_keys();
+    t_number();
+    t_divider();
+    t_check();
+    t_arena();
+    t_seen("mudra-dark");
+    t_seen("mudra-light");
+    t_seen("shanta-dark");
+    t_seen("shanta-light");
+    t_heap();
+    say("value_test: ");
+    fmt_int(g_checks);
+    say(" checks, ");
+    fmt_int(g_fails);
+    say(" failed\n");
+    if (g_fails > 255) { return 255; }
+    return g_fails;
+}
+
+var r = main();
+sys_exit_group(r);

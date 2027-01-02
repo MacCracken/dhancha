@@ -5,6 +5,54 @@ All notable changes to dhancha are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.17.2] - 2027-01-01 — letters that are kept, and what can be switched off
+
+For salai, whose frames were letters for the most part, and which had to dress its buttons itself. A frame of its window with a menu
+open takes 0.9 ms now at 1280 x 720, from 5.8, and 4.6 at 3840 x 2160, from 15.7. **It needs sadish 0.12.3.**
+
+### Changed — a letter is filled once, and then kept
+
+The outline of every letter in view was read and filled anew in every frame. What a letter covers of each pixel is kept now, by
+face, em and character (`src/letters.cyr`), and a run joins the masks and lays its ink over them. MEASURED on x86_64, Liberation
+Sans at 16 px:
+
+| | 0.17.1 | 0.17.2 |
+|---|---|---|
+| 60 letters | 5.3 ms | 0.21 ms |
+| the same, for the first time | 5.3 ms | 1.2 ms |
+
+- ⛔ **No pixel moves.** 43,100 random runs in the 2,155 faces of a desktop, at ems from 6 to 145, with clips, off the edge, and
+  with the axes of variable faces moved, are the same to the bit as the way it was. `programs/letters_test.cyr` holds that in CI
+  on a face that it builds itself.
+- **What a hostile face may cost is bounded as before**, and at the same letter: one that is kept is charged to sadish's budget
+  what it cost when it was filled.
+- ⚠ **It takes 378 KB of the heap once**, at the first text in a face, and never more: when that is full it begins anew. A frame
+  takes less of the arena, 66,152 B for the twelve labels of `text_arena_test` from 92,120.
+- A letter wider or higher than 128 px is filled each time.
+
+### Added
+
+- **`dh_widget_set_enabled(w, on)`** and **`dh_widget_enabled(w)`**: any widget, and all that is in it, can be switched off. It is
+  there to be read, in rupa's `faint`, and does nothing: Tab passes over it, and a press, a wheel or a key goes to what it stands
+  on. If it had the focus it has it again when it is switched on. A row that is off is stepped over like an inert one. What is
+  seen in it can still be scrolled.
+- **`dh_text_forget()`**: for an app that changes the bytes of a face or puts another in its place. A face is known by where it
+  is and where its axes are.
+
+### Fixed
+
+- **A BUTTON and a COMBO show that they have the keys**, by their edge in the accent. Nothing did, and Tab went through a row of
+  buttons without a sign of where it was. An edge of the app's own (`dh_widget_set_border`) stays as it is.
+- **A ticked box in the chosen row of a list, a menu or a grid can be seen.** Its tick was drawn in the ink for the accent, and
+  the box stands beside that: on a dark theme it was dark on dark, and looked as if it weren't ticked.
+
+### Worth knowing
+
+- The one cost that a warm frame can still have, sadish's line of sums, is as wide as a letter and no longer as a run: 136 B where
+  `text_arena_test` had 6,176. A gate that wants 0 B warms up with the letters that it will draw.
+- `programs/letters_test.cyr` (35 checks) and `programs/enabled_test.cyr` (258) are new, and `accent_test` holds the button, the
+  drop-down and the ticks.
+
 ## [0.17.1] - 2027-01-01 — numbers that are moved, and boxes that are ticked
 
 For salai, whose panels move numbers, tick boxes and can be sized, and which is being ported from egui.

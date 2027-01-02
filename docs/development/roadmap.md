@@ -1,6 +1,6 @@
 # dhancha — Roadmap
 
-> **Last updated:** 2027-01-01, at **0.17.1**.
+> **Last updated:** 2027-01-01, at **0.17.2**.
 >
 > This file tracks **forward-facing work only**. A finished item leaves. What already shipped is in
 > [`CHANGELOG.md`](../../CHANGELOG.md), release by release, with the measurement each claim rests
@@ -122,10 +122,10 @@ names the state it needs; when one does, the design rule above is the whole of t
   both move; `text_test`'s `hmtx` expectations and `text_arena_test` group G are the gates that
   would say so.
 - **The one global cost that survives warm-up.** sadish's per-row accumulator is re-allocated from
-  the GLOBAL heap, never the hook, at exactly `w*8` whenever a canvas WIDER than any before arrives
-  (`text_arena_test` B2: 6,176 B once for a 772 px run, 0 on the repeat). Documented at
-  `src/surface.cyr` (*"THE ONE GLOBAL COST THAT SURVIVES WARM-UP"*) and sadish's, not ours; a
-  zero-heap gate warms up at the widest run it will draw.
+  the GLOBAL heap, never the hook, at exactly `w*8` whenever a canvas WIDER than any before arrives.
+  Since 0.17.2 that is a letter's width and no run's (`text_arena_test` B2: 136 B once, 6,176 before),
+  but for letters above 128 px. Documented at `src/surface.cyr` (*"THE ONE GLOBAL COST THAT SURVIVES
+  WARM-UP"*) and sadish's, not ours; a zero-heap gate warms up with the letters it will draw.
 - **A fixed arena that cannot hold a frame spills, silently.** `dh_falloc` (`src/widget.cyr:309`)
   falls back to `alloc()` when the arena refuses, by design (a 0 faults several layers away);
   `text_arena_test` B3 pins the identity `spill + arena_used == the frame`. The advice stands:

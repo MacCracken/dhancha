@@ -411,16 +411,14 @@ fn main(): i64 {
     # ⚠ B2. THE ONE GLOBAL COST THAT SURVIVES WARM-UP, MEASURED SO IT IS A KNOWN NUMBER AND NOT A
     # SURPRISE IN A CONSUMER'S GATE. sadish's per-row accumulator (`_sd_fill_accrow_for`, raster.cyr)
     # is re-allocated from the GLOBAL alloc — never the hook, a scratch on a resettable arena would
-    # dangle — at exactly w*8 whenever a canvas WIDER than any this process has filled arrives, and
-    # this canvas is the clip ∩ surface ∩ run. So the first run that is longer, taller (h scales the
-    # em of slack) or less clipped than anything drawn before costs the global heap w*8 once, under
-    # the arena, after warm-up. ⇒ A zero-heap gate warms up at the WIDEST run/clip/h it will draw.
-    # The canvas this run gets: bx0 = 0 (x - h < 0), bx1 = cx_end + h with cx = x + 2, well inside
-    # the 1200 px surface; every frame above was 380 px wide with 10-character labels.
+    # dangle — at exactly w*8 whenever a canvas WIDER than any this process has filled arrives.
+    # ⭐ SINCE 0.17.2 THAT CANVAS IS ONE LETTER'S, NOT THE RUN'S: a letter is filled by itself, once,
+    # and kept. Through 0.17.1 this run cost 6,176 B here, its 772 px * 8. Now it is at most the box of
+    # the wider of its two letters, which is no wider than its advance of 20 px. ⇒ A zero-heap gate
+    # warms up with the letters at the ems that it will draw, and how long a run is does not matter. Only
+    # a letter above DH_LETTER_SIDE (128 px) is still filled in the canvas of its run.
     # ⚠ The capacity check is against `cap_warm`, not a figure: it asserts the wide run drew from the
-    # warm arena and chained NO chunk (a chunk is >= 262,144 B from the global heap and would also
-    # fail the w*8 check). Under sadish 0.5.5 the warm arena was 524,288 B (one chain); under 0.11.2 a
-    # frame fits the first chunk and it is 262,144 — the relation is the invariant, the number is not.
+    # warm arena and chained NO chunk, which would be >= 262,144 B from the global heap.
     var s_wide = sd_surface_new(1200, 60);
     var wide = "AB AB AB AB AB AB AB AB AB AB AB AB AB AB AB AB AB AB AB AB ";
     var wide_w = 12 + 20;
@@ -431,11 +429,12 @@ fn main(): i64 {
     var w0 = alloc_used();
     dh_draw_text_ink(s_wide, font, wide, 10, 10, 20, 0, 0, 1200, 60, ink);
     var w1 = alloc_used();
-    check(w1 - w0, wide_w * 8);                  # the accrow re-grow, exactly w*8, on the global heap
+    check(w1 - w0 <= 20 * 8, 1);                 # the accrow re-grow, a letter's width at most, and once
     check(arena_capacity_total(a), cap_warm);    # ...and not an arena chunk: the run fit the warm arena
     dh_frame_begin();
     dh_draw_text_ink(s_wide, font, wide, 10, 10, 20, 0, 0, 1200, 60, ink);
-    check(alloc_used() - w1, 0);                 # never again at this width
+    dh_draw_text_ink(s_wide, font, wide, 400, 10, 20, 0, 0, 1200, 60, ink);
+    check(alloc_used() - w1, 0);                 # never again, wherever it is
     say("B2: canvas width of the 60-char run: ", wide_w);
     say("B2: first run wider than any before, under the arena, global heap: ", w1 - w0);
     say("B2: the same run again: ", alloc_used() - w1);

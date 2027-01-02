@@ -142,6 +142,8 @@ fn t_where(): i64 {
     only(g_field, "the field");
     only(g_picked, "the field with a selection");
     only(g_tree, "the tree");
+    only(g_button, "the button");
+    only(g_box, "the box to choose from");
     # The chosen row and cell without the keys stay to be seen.
     dh_focus_set(g_field);
     sds = dh_surface_render(g_surf, 0);
@@ -299,6 +301,69 @@ fn t_indent(): i64 {
     return 0;
 }
 
+# The tick of a CHECK that is a row or a cell, in `color`: its square is that, and nothing else of the box is.
+fn tick(sds, w, color, what): i64 {
+    var x = dh_widget_x(w) + 3;
+    var y = dh_widget_y(w) + (dh_widget_h(w) - DH_CHECK_BOX) / 2 + 3;
+    var side = DH_CHECK_BOX - 6;
+    return check(count(sds, x, y, x + side, y + side, color), side * side, what);
+}
+
+# ⛔ A ticked box in the chosen row was drawn in the ink for the accent, beside the accent, where it was not to be seen
+# (0.17.1).
+fn t_ticks(): i64 {
+    build();
+    var ink = dh_theme_ink();
+    var i = 0;
+    while (i < 3) {
+        var c = dh_check_new("MM");
+        if (i < 2) { dh_check_set(c, 1); }
+        dh_list_add(g_list, c);
+        i = i + 1;
+    }
+    var in_grid = dh_check_new("MM");
+    dh_check_set(in_grid, 1);
+    dh_grid_add(g_grid, in_grid);
+    dh_widget_set_pref(g_list, 100, 95);
+    dh_widget_set_offset(g_list, 0, 205);
+    dh_list_select(g_list, 4);
+    dh_grid_select(g_grid, 5);
+    dh_list_scroll_to(g_list, 60);
+    dh_layout_apply(dh_surface_root(g_surf), W, H);
+    var chosen = dh_list_row_at(g_list, 4);
+    var other = dh_list_row_at(g_list, 5);
+    dh_focus_set(0);
+    var sds = dh_surface_render(g_surf, 0);
+    tick(sds, chosen, ink, "the tick of the chosen row without the keys");
+    dh_focus_set(g_list);
+    sds = dh_surface_render(g_surf, 0);
+    tick(sds, chosen, ink, "and with them");
+    tick(sds, other, ink, "and another row's");
+    tick(sds, dh_list_row_at(g_list, 6), dh_theme_bg(), "and none where there is none");
+    check(in_box(sds, chosen, dh_theme_on_accent()) > 20, 1, "its text has the ink for the accent");
+    # Its own ink, where a row may have one
+    dh_widget_set_fg(chosen, 0x123456);
+    sds = dh_surface_render(g_surf, 0);
+    tick(sds, chosen, 0x123456, "a tick in the row's own ink");
+    # Without the indent its box is on the accent.
+    dh_widget_set_indent(chosen, 0);
+    sds = dh_surface_render(g_surf, 0);
+    tick(sds, chosen, dh_theme_on_accent(), "a tick on the accent");
+    dh_focus_set(g_grid);
+    sds = dh_surface_render(g_surf, 0);
+    tick(sds, in_grid, ink, "the chosen cell's");
+    tick(sds, chosen, 0x123456, "and the list's, which has no keys now");
+    # What it was drawn in beside the accent is not remembered.
+    dh_widget_set_indent(chosen, DH_CHECK_BOX + 4);
+    dh_focus_set(g_list);
+    dh_surface_render(g_surf, 0);
+    dh_focus_set(0);
+    dh_widget_set_fg(chosen, 0x654321);
+    sds = dh_surface_render(g_surf, 0);
+    tick(sds, chosen, 0x654321, "a tick in an ink that was changed");
+    return 0;
+}
+
 # The desktop's own message says where the keyboard is.
 fn t_event(): i64 {
     var root = build();
@@ -334,6 +399,7 @@ fn main(): i64 {
         t_grid_text();
         t_marks();
         t_indent();
+        t_ticks();
         i = i + 1;
     }
     t_event();

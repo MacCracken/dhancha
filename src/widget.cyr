@@ -284,6 +284,8 @@ enum DhWidgetFlag {
     # 0.15.0 — the user put a mark on this row or cell, and it has a bar at its left edge. Paint only: the choice of
     # a LIST or a GRID is another thing (`DH_W_SEL`), and one row can have both.
     DH_FLAG_MARKED      = 512;
+    # 0.17.2 — switched off, and all that is in it (`dh_widget_set_enabled`).
+    DH_FLAG_OFF         = 1024;
 }
 
 # Border sentinels. ⛔ TWO, NOT ONE — see the ⛔ at `DH_W_BORDER`.
@@ -640,8 +642,14 @@ fn dh_widget_set_userdata(wgt, ud): i64 {
 }
 
 # Can this widget take keyboard focus? BUTTON / TEXTINPUT / LIST / GRID / COMBO / TREE do, and those of value.cyr;
-# structural nodes (WINDOW / BOX / LABEL) do not. Click-to-focus consults this.
+# structural nodes (WINDOW / BOX / LABEL) do not. Click-to-focus consults this. None does while it is switched off.
 fn dh_widget_focusable(wgt): i64 {
+    if (dh__takes_keys(wgt) == 0) { return 0; }
+    return dh_widget_enabled(wgt);
+}
+
+# Is `wgt` of a kind that takes the keys?
+fn dh__takes_keys(wgt): i64 {
     if (wgt == 0) { return 0; }
     var k = dh_widget_kind(wgt);
     if (k == BUTTON)    { return 1; }
@@ -714,11 +722,37 @@ fn dh_widget_border(wgt): i64 {
     return load64(wgt + DH_W_BORDER);
 }
 
-# @public — is this widget inert (unselectable, unhittable as a row)? 1 = yes.
+# @public — is this widget inert (unselectable, unhittable as a row)? 1 = yes. One that is switched off is as well.
 fn dh_widget_inert(wgt): i64 {
     if (wgt == 0) { return 0; }
-    if ((load64(wgt + DH_W_FLAGS) & DH_FLAG_INERT) != 0) { return 1; }
+    if ((load64(wgt + DH_W_FLAGS) & (DH_FLAG_INERT | DH_FLAG_OFF)) != 0) { return 1; }
     return 0;
+}
+
+# @public — switches `wgt` and all that is in it off (`on` = 0), or on again (0.17.2). For what can't be done now: a
+# button to undo with nothing to undo, or a panel that only shows while a game runs.
+#
+# ⭐ WHAT IS OFF IS THERE TO BE READ, AND NOTHING ELSE. Its text is in rupa's `faint`, which is the ink for that. Tab
+# passes over it. A press on it, a click or a wheel is one on what it stands on, so its handlers hear of none of them,
+# and a row that holds it is chosen as by a press beside it. What is seen in it can still be scrolled.
+# ⚠ IT KEEPS THE FOCUS WHEN IT HAS IT, and has it again once it is on. Until then it doesn't show it, and the keys go to
+# what it stands on, so that the shortcuts of a window are not lost with a button that switched itself off.
+fn dh_widget_set_enabled(wgt, on): i64 { return dh_widget_set_flag(wgt, DH_FLAG_OFF, on == 0); }
+
+# @public — 1 when neither `wgt` nor anything that it is in is switched off.
+fn dh_widget_enabled(wgt): i64 {
+    if (wgt == 0) { return 0; }
+    return dh__awake(wgt) == wgt;
+}
+
+# `w`, or when it is switched off the nearest thing it is in that isn't. 0 when all of it is.
+fn dh__awake(w): i64 {
+    var at = w;
+    while (w != 0) {
+        if ((load64(w + DH_W_FLAGS) & DH_FLAG_OFF) != 0) { at = dh_widget_parent(w); }
+        w = dh_widget_parent(w);
+    }
+    return at;
 }
 
 fn dh_widget_set_inert(wgt, on): i64 { return dh_widget_set_flag(wgt, DH_FLAG_INERT, on); }

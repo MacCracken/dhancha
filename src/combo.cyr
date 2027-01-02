@@ -189,7 +189,7 @@ fn dh_combo_toggle(w): i64 {
 fn dh__combo_take(i): i64 {
     var w = _dh_combo_at;
     dh_combo_close();
-    if (i < 0) { return 0; }
+    if (i < 0 || dh_widget_enabled(w) == 0) { return 0; }
     if (i == dh_widget_sel(w)) { return 0; }
     dh_combo_select(w, i);
     dh_emit(w, DH_EV_CHANGE);
@@ -208,7 +208,7 @@ fn dh_combo_key(ev): i64 {
     }
     var w = dh_focus_get();
     if (w == 0) { return 0; }
-    if (dh_widget_kind(w) != COMBO) { return 0; }
+    if (dh_widget_kind(w) != COMBO || dh_widget_enabled(w) == 0) { return 0; }
     if ((dh_event_b(ev) & (DH_MOD_CTRL | DH_MOD_ALT | DH_MOD_SUPER)) != 0) { return 0; }
     if (dh_key_is_activate(sym) == 0) { if (sym != DH_KEY_UP) { if (sym != DH_KEY_DOWN) { return 0; } } }
     if (dh_combo_open(w) == DHANCHA_OK) { return 1; }

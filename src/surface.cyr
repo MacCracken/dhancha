@@ -435,11 +435,11 @@ fn dh_text_degraded_runs(): i64 { return _dh_text_degraded_runs; }
 # scratch 4,736 B, text the rest — at 417,056 B of arena, reclaimed every `dh_frame_begin`.
 # ⚠ THE ONE GLOBAL COST THAT SURVIVES WARM-UP: sadish's per-row accumulator (`_sd_fill_accrow_for`)
 # is re-allocated from the GLOBAL alloc, never the hook, at exactly w*8 whenever a canvas WIDER than
-# any it has filled arrives — and this canvas is the clip ∩ surface ∩ run, so the first run after
-# warm-up that is longer, taller (h scales the slack) or less clipped than anything before costs the
-# global heap w*8 once, under the arena. MEASURED (`text_arena_test` B2): a 60-character run on a
-# 1200 px surface after twenty 380 px frames, canvas 772 px wide → 6,176 B; the same run again → 0.
-# ⇒ A consumer's zero-heap gate warms up at the WIDEST run / clip / h it will draw, then measures.
+# any it has filled arrives. Since 0.17.2 that canvas is one letter's (src/letters.cyr), and the cost
+# some 100 B for the widest so far; it was the whole run's, 6,176 B for the 772 px of `text_arena_test`
+# B2. ⇒ A consumer's zero-heap gate warms up with the letters and ems it will draw, then measures.
+# ⭐ AND SINCE 0.17.2 A FRAME OF LETTERS THAT ARE KEPT FILLS NOTHING: what is left of a run is its canvas,
+# the letters' masks joined in it, and one blit.
 # ⚠ WHAT REMAINS IS THE PATH, NOT THE CANVAS. Of the 38,184 B, 30,392 B is the seven glyph paths —
 # 4 x 4,328 B ('A', 3 points) + 3 x 4,360 B ('B', 4 points); `sd_path_new` opens at a fixed 4,144 B
 # capacity either way — and the canvas is 7,792 B (155 x 50: 40 B header + 7,750 B coverage, rounded
@@ -659,14 +659,20 @@ fn dh__draw_text(sds, font, text, x, y, h, big, clx, cly, clw, clh, ink): i64 {
     var depth = sd_flatten_op_begin();
     var was = 0;
     if (depth > 1) { was = sd_flatten_degraded(); }
+    var face = dh__letter_face(font);
     var i = 0;
     while (load8(text + i) != 0) {
         i = i + dh_text_decode(text, i, &cpv);  # one glyph per CHARACTER (0.10.4); a stray
         var cp = load64(&cpv);                  # continuation byte (-1) draws and advances nothing
         if (cp >= 0) {
             if (cp != 32) {                    # spaces contribute no coverage
-                var path = rekha_char_to_sdpath(font, cp, scale, (cx - bx0) << 16, (baseline - by0) << 16);
-                sd_canvas_fill_union(cv, path, SD_FILL_NONZERO);
+                var letter = dh__letter(face, font, cp, h, scale);
+                if (letter != 0) {
+                    dh__letter_draw(letter, cv, cx - bx0, baseline - by0);
+                } else {
+                    var path = rekha_char_to_sdpath(font, cp, scale, (cx - bx0) << 16, (baseline - by0) << 16);
+                    sd_canvas_fill_union(cv, path, SD_FILL_NONZERO);
+                }
             }
             cx = cx + dh_text_advance(font, cp, h);
         }
@@ -707,6 +713,8 @@ fn dh_draw_widget_ink(sds, wgt, font, clx, cly, clw, clh, ink, forced): i64 {
     if (forced == 0) {
         var ownfg = dh_widget_fg(wgt);
         if (ownfg != (0 - 1)) { ink = ownfg; }
+        # What is switched off says so in all of its text, whatever ink is asked for in it (0.17.2).
+        if ((dh_widget_flags(wgt) & DH_FLAG_OFF) != 0) { ink = dh_theme_faint(); forced = 1; }
     }
     # Its own face goes to everything below it, as the ink does (0.13.1).
     var ownfont = dh_widget_font(wgt);
@@ -743,6 +751,11 @@ fn dh_draw_widget_ink(sds, wgt, font, clx, cly, clw, clh, ink, forced): i64 {
         if (dh_widget_kind(wgt) == BUTTON) { bcol = dh_theme_line(); }
         if (dh_widget_kind(wgt) == COMBO) { bcol = dh_theme_line(); }
         if (dh_widget_kind(wgt) == DH_NUMBER) { bcol = dh_theme_line(); }
+        # ⛔ The edge is how these two show that they have the keys (0.17.2). Until then nothing did, and Tab went
+        # through a row of buttons without a sign of where it was.
+        if (dh_widget_kind(wgt) == BUTTON || dh_widget_kind(wgt) == COMBO) {
+            if (dh_has_keys(wgt) == 1) { bcol = dh_theme_accent(); }
+        }
     }
     if (bcol != DH_BORDER_NONE) {
         dh_rect_clip(sds, x, y, w, h, bcol, clx, cly, clw, clh);
@@ -817,8 +830,17 @@ fn dh_draw_widget_ink(sds, wgt, font, clx, cly, clw, clh, ink, forced): i64 {
         # ⚠ Compared by WIDGET POINTER, not by index — `dh_list_row_at` already answers which widget
         # is the selected row, and counting children again would be a second source of truth.
         var cforced = forced;
-        if (selrow != 0) { if (child == selrow) { cink = dh_theme_on_accent(); cforced = 1; } }
+        if (selrow != 0) {
+            if (child == selrow) {
+                cink = dh_theme_on_accent();
+                cforced = 1;
+                _dh_beside = child;
+                _dh_beside_ink = ink;
+                if (forced == 0) { if (dh_widget_fg(child) != (0 - 1)) { _dh_beside_ink = dh_widget_fg(child); } }
+            }
+        }
         dh_draw_widget_ink(sds, child, font, kx0, ky0, kx1 - kx0, ky1 - ky0, cink, cforced);
+        _dh_beside = 0;
         child = dh_widget_next_sibling(child);
     }
     # After the children, or a cell's picture would cover it.
@@ -832,6 +854,11 @@ fn dh_draw_widget_ink(sds, wgt, font, clx, cly, clw, clh, ink, forced): i64 {
     }
     return 0;
 }
+
+# The chosen row that is being drawn on the accent, or 0, and the ink for what of it stands beside that, in its indent
+# (0.17.2): the box of a CHECK.
+var _dh_beside = 0;
+var _dh_beside_ink = 0;
 
 # The width of a mark's bar. ⛔ NOT WIDER: the text of a row begins `dh_text_inset` px from the same edge, 3 with the
 # system font and 2 with a face, and there it would touch the first letter.
@@ -856,15 +883,17 @@ fn dh_draw_own_text(sds, wgt, font, clx, cly, clw, clh, ink): i64 {
     var y = dh_widget_y(wgt) + (dh_widget_h(wgt) - em) / 2;
     if (dh_widget_kind(wgt) == COMBO) {
         store64(wgt + DH_W_DRAWN_FONT, font);
+        var quiet = dh_theme_mute();
+        if (dh_widget_enabled(wgt) == 0) { quiet = ink; }
         # The mark that says it opens: a triangle, 9 px wide and 5 high.
         var ax = x + w - 16;
         var ay = dh_widget_y(wgt) + (dh_widget_h(wgt) - 5) / 2;
         var r = 0;
         while (r < 5) {
-            dh_fill_rect_clip(sds, ax + r, ay + r, 9 - 2 * r, 1, dh_theme_mute(), clx, cly, clw, clh);
+            dh_fill_rect_clip(sds, ax + r, ay + r, 9 - 2 * r, 1, quiet, clx, cly, clw, clh);
             r = r + 1;
         }
-        if (text == 0) { text = dh_widget_hint(wgt); ink = dh_theme_mute(); }
+        if (text == 0) { text = dh_widget_hint(wgt); ink = quiet; }
         w = w - 20;
     }
     if (text == 0) { return 0; }
@@ -915,7 +944,8 @@ fn dh_draw_field(sds, wgt, font, clx, cly, clw, clh, ink): i64 {
     var inset = dh_text_inset(font);
     var focused = 0;
     if (dh_focus_get() == wgt) { focused = 1; }
-    var keyed = focused & dh_window_focused();
+    var on = dh_widget_enabled(wgt);
+    var keyed = focused & dh_window_focused() & on;
     store64(wgt + DH_W_DRAWN_FONT, font);
 
     # The inside of the box, and what is seen of it
@@ -943,7 +973,8 @@ fn dh_draw_field(sds, wgt, font, clx, cly, clw, clh, ink): i64 {
     var empty = 1;
     if (text != 0) { if (load8(text) != 0) { empty = 0; } }
     if (empty == 1) {
-        dh_draw_text_em(sds, font, dh_widget_hint(wgt), x, ty, em, x0, y0, x1 - x0, y1 - y0, dh_theme_mute());
+        if (on == 1) { ink = dh_theme_mute(); }
+        dh_draw_text_em(sds, font, dh_widget_hint(wgt), x, ty, em, x0, y0, x1 - x0, y1 - y0, ink);
     } else {
         dh_draw_text_em(sds, font, text, x - off, ty, em, x0, y0, x1 - x0, y1 - y0, ink);
     }

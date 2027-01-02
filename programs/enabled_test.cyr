@@ -1,0 +1,448 @@
+# programs/enabled_test.cyr — RUN test for what is switched off (`dh_widget_set_enabled`, 0.17.2).
+#
+# It is there to be read and does nothing: no focus, no click, no edit, and its handlers hear of none. What it stands on
+# has the press and the keys instead. And it says so in its ink, in each of the four themes.
+# Exit code = failed checks.
+
+include "src/lib.cyr"
+
+var g_fails = 0;
+var g_n = 0;
+
+fn say(s): i64 { return file_write(STDOUT, s, strlen(s)); }
+
+fn check(got, want, what): i64 {
+    g_n = g_n + 1;
+    if (got == want) { return 0; }
+    g_fails = g_fails + 1;
+    say("  enabled_test: ");
+    say(what);
+    say(": got ");
+    fmt_int_fd(STDOUT, got);
+    say(", want ");
+    fmt_int_fd(STDOUT, want);
+    say("\n");
+    return 1;
+}
+
+const W = 400;
+const H = 300;
+var g_root = 0;
+
+# What the handlers heard: of each kind, at the widget and at the window.
+var g_at: i64[64];
+var g_win: i64[64];
+
+fn heard(w, ev): i64 { g_at[dh_event_kind(ev) & 63] = g_at[dh_event_kind(ev) & 63] + 1; return 0; }
+fn window_heard(w, ev): i64 {
+    if (dh_event_target(ev) == w) { g_win[dh_event_kind(ev) & 63] = g_win[dh_event_kind(ev) & 63] + 1; }
+    return 0;
+}
+
+fn all_heard(): i64 {
+    var n = 0;
+    for (var i = 0; i < 64; i += 1) { n = n + g_at[i]; }
+    return n;
+}
+
+fn fresh(): i64 {
+    dh_reset_input();
+    dh_combo_forget();
+    memset(&g_at, 0, 512);
+    memset(&g_win, 0, 512);
+    g_root = dh_widget_new(WINDOW);
+    dh_widget_set_layout(g_root, NONE);
+    dh_widget_set_bg(g_root, dh_theme_bg());
+    dh_widget_set_handler(g_root, &window_heard);
+    return g_root;
+}
+
+fn put(into, w, x, y, wide, high): i64 {
+    dh_widget_set_pref(w, wide, high);
+    dh_widget_set_offset(w, x, y);
+    dh_widget_set_handler(w, &heard);
+    dh_widget_add_child(into, w);
+    dh_layout_apply(g_root, W, H);
+    return w;
+}
+
+fn button(text, x, y): i64 {
+    var b = put(g_root, dh_widget_new(BUTTON), x, y, 100, 20);
+    dh_widget_set_text(b, text);
+    return b;
+}
+
+fn send(kind, a, b): i64 {
+    var ev = dh_event_new(kind);
+    dh_event_set_payload(ev, a, b);
+    dh_dispatch(g_root, ev);
+    return dh_event_consumed(ev);
+}
+fn key(sym): i64 { return send(KEY, sym, 0); }
+fn press(x, y): i64 { send(POINTER_MOVE, x, y); return send(POINTER_BTN, 1, 1); }
+fn click(x, y): i64 { press(x, y); return send(POINTER_BTN, 1, 0); }
+
+fn t_button(): i64 {
+    fresh();
+    var a = button("a", 0, 0);
+    var b = button("b", 0, 30);
+    var c = button("c", 0, 60);
+    check(dh_widget_enabled(b), 1, "on from the start");
+    click(10, 40);
+    check(g_at[ACTIVATE], 1, "a click");
+    check(dh_focus_get(), b, "gives it the focus");
+    check(dh_widget_set_enabled(b, 0), DHANCHA_OK, "it is switched off");
+    check(dh_widget_enabled(b), 0, "and says so");
+    check(dh_widget_focusable(b), 0, "it takes no keys");
+    check(dh_widget_enabled(a), 1, "its neighbour does");
+
+    # It keeps the focus for later, and the keys go to the window.
+    memset(&g_at, 0, 512);
+    memset(&g_win, 0, 512);
+    check(dh_focus_get(), b, "the focus is kept");
+    check(dh_has_keys(b), 0, "without the keys");
+    key(DH_KEY_ENTER);
+    key(DH_KEY_SPACE);
+    check(all_heard(), 0, "Enter does nothing to it");
+    check(g_win[KEY], 2, "and the window hears it");
+    key(DH_KEY_TAB);
+    check(dh_focus_get(), c, "Tab goes on from there");
+    dh_focus_set(b);
+    send(KEY, DH_KEY_TAB, DH_MOD_SHIFT);
+    check(dh_focus_get(), a, "and back from there");
+    key(DH_KEY_TAB);
+    check(dh_focus_get(), c, "and passes over it");
+    dh_focus_set(b);
+    dh_widget_set_enabled(b, 1);
+    check(dh_has_keys(b), 1, "on again it has the keys");
+    key(DH_KEY_ENTER);
+    check(g_at[ACTIVATE], 1, "and Enter does what it did");
+
+    # The pointer finds what it stands on.
+    dh_focus_set(a);
+    dh_widget_set_enabled(b, 0);
+    send(POINTER_MOVE, 300, 200);
+    memset(&g_at, 0, 512);
+    memset(&g_win, 0, 512);
+    click(10, 40);
+    send(POINTER_SCROLL, 1, 0);
+    check(all_heard(), 0, "a click and a wheel: it hears nothing");
+    check(g_win[POINTER_BTN], 2, "the window does");
+    check(g_win[POINTER_SCROLL], 1, "of the wheel too");
+    check(dh_hover_get(), g_root, "it is not hovered");
+    check(dh_focus_get(), a, "and nothing takes the focus");
+
+    # Pressed, and off before it is let go of
+    dh_widget_set_enabled(b, 1);
+    press(10, 40);
+    dh_widget_set_enabled(b, 0);
+    send(POINTER_BTN, 1, 0);
+    check(g_at[ACTIVATE], 0, "a click that it did not live to see");
+
+    # From what Tab never stops at it begins at the top, as ever.
+    var label = put(g_root, dh_widget_new(LABEL), 0, 90, 100, 20);
+    var last = button("d", 0, 120);
+    dh_focus_set(label);
+    key(DH_KEY_TAB);
+    check(dh_focus_get(), a, "Tab from a label");
+    dh_widget_set_enabled(last, 0);
+
+    # Nobody left
+    dh_widget_set_enabled(a, 0);
+    dh_widget_set_enabled(c, 0);
+    dh_focus_set(0);
+    key(DH_KEY_TAB);
+    check(dh_focus_get(), 0, "no focus where all is off");
+    dh_widget_set_enabled(g_root, 0);
+    memset(&g_win, 0, 512);
+    click(10, 40);
+    dh_focus_set(a);
+    key(DH_KEY_ENTER);
+    check(g_win[POINTER_BTN] + g_win[KEY], 0, "nor anybody to hear when the window is off");
+    check(dh_widget_enabled(0), 0, "no widget");
+    check(dh_widget_set_enabled(0, 1), DHANCHA_ERR_BAD_WIDGET, "can't be switched");
+    return 0;
+}
+
+fn t_panel(): i64 {
+    fresh();
+    var outer = put(g_root, dh_widget_new(BOX), 0, 0, 200, 200);
+    dh_widget_set_layout(outer, NONE);
+    var inner = put(outer, dh_widget_new(BOX), 0, 0, 200, 100);
+    dh_widget_set_layout(inner, NONE);
+    var b = put(inner, dh_widget_new(BUTTON), 0, 0, 100, 20);
+    dh_widget_set_enabled(outer, 0);
+    check(dh_widget_enabled(b), 0, "off with what it is in");
+    check(dh_widget_inert(b), 0, "though not by itself");
+    dh_widget_set_enabled(inner, 0);
+    dh_widget_set_enabled(outer, 1);
+    check(dh_widget_enabled(b), 0, "still off with the nearer one");
+    click(10, 10);
+    check(dh_hover_get(), outer, "the press is on the one that is on");
+    check(g_at[ACTIVATE], 1, "which hears the click");
+    check(dh_focus_get(), 0, "and the button has no focus");
+    dh_widget_set_enabled(inner, 1);
+    click(10, 10);
+    check(dh_focus_get(), b, "on again");
+    return 0;
+}
+
+fn clip_ask(ctx): i64 { return 1; }
+
+fn t_values(): i64 {
+    fresh();
+    var c = put(g_root, dh_check_new("tick"), 0, 0, 100, 20);
+    dh_widget_set_enabled(c, 0);
+    click(5, 10);
+    check(dh_check_on(c), 0, "a click ticks nothing");
+    dh_focus_set(c);
+    key(DH_KEY_SPACE);
+    check(dh_check_on(c), 0, "nor does Space");
+
+    var s = put(g_root, dh_slider_new(0, 100), 0, 30, 110, 20);
+    dh_widget_set_enabled(s, 0);
+    press(80, 40);
+    send(POINTER_MOVE, 90, 40);
+    send(POINTER_BTN, 1, 0);
+    check(dh_value(s), 0, "a slider stays where it is");
+    dh_focus_set(s);
+    key(DH_KEY_RIGHT);
+    check(dh_value(s), 0, "by the keys too");
+    dh_widget_set_enabled(s, 1);
+    press(55, 40);
+    var at = dh_value(s);
+    check(at > 30, 1, "on again it is moved");
+    memset(&g_at, 0, 512);
+    dh_widget_set_enabled(s, 0);
+    send(POINTER_MOVE, 100, 40);
+    check(dh_value(s), at, "switched off under the hand it stops");
+    send(POINTER_BTN, 1, 0);
+    check(g_at[DH_EV_DONE & 63], 1, "and what was done until then is an edit");
+
+    var f = put(g_root, dh_text_new(16), 0, 60, 100, 20);
+    dh_text_set(f, "abc");
+    dh_focus_set(f);
+    dh_widget_set_enabled(f, 0);
+    key(0x64);
+    check(dh_text_len(f), 3, "a field takes no letter");
+    dh_focus_set(0);
+    click(10, 70);
+    check(dh_focus_get(), 0, "and no focus");
+
+    # The clipboard answers later, and may find the field switched off by then.
+    dh_clipboard_set(0, 0, &clip_ask, 0);
+    dh_widget_set_enabled(f, 1);
+    dh_focus_set(f);
+    send(KEY, 0x76, DH_MOD_CTRL);
+    dh_widget_set_enabled(f, 0);
+    send(DH_EV_PASTE, "xyz", 3);
+    check(dh_text_len(f), 3, "nothing is pasted into it");
+    dh_widget_set_enabled(f, 1);
+    send(KEY, 0x76, DH_MOD_CTRL);
+    send(DH_EV_PASTE, "xyz", 3);
+    check(dh_text_len(f), 6, "on again it is");
+    dh_clipboard_set(0, 0, 0, 0);
+
+    var g = put(g_root, dh_widget_new(LABEL), 0, 90, 100, 20);
+    dh_widget_set_draggable(g, 1);
+    var t = put(g_root, dh_widget_new(LABEL), 0, 120, 100, 20);
+    dh_widget_set_drop_target(t, 1);
+    memset(&g_at, 0, 512);
+    dh_widget_set_enabled(t, 0);
+    press(10, 100);
+    send(POINTER_MOVE, 10, 130);
+    send(POINTER_BTN, 1, 0);
+    check(g_at[DRAG_START & 63], 1, "what is on is dragged");
+    check(g_at[DRAG_END & 63], 1, "to the end");
+    check(g_at[DRAG_DROP & 63], 0, "but not dropped on what is off");
+    dh_widget_set_enabled(g, 0);
+    press(10, 100);
+    send(POINTER_MOVE, 10, 150);
+    send(POINTER_BTN, 1, 0);
+    check(g_at[DRAG_START & 63], 1, "and what is off is not dragged");
+    return 0;
+}
+
+var g_items: i64[3];
+
+fn t_lists(): i64 {
+    fresh();
+    var lst = put(g_root, dh_list_new(20), 0, 0, 200, 100);
+    var i = 0;
+    while (i < 3) {
+        var row = dh_widget_new(BOX);
+        dh_widget_set_layout(row, BOX_H);
+        var b = dh_widget_new(BUTTON);
+        dh_widget_set_pref(b, 50, 20);
+        dh_widget_add_child(row, b);
+        dh_list_add(lst, row);
+        i = i + 1;
+    }
+    dh_layout_apply(g_root, W, H);
+    var mid = dh_list_row_at(lst, 1);
+    dh_widget_set_enabled(dh_widget_first_child(mid), 0);
+    click(10, 30);
+    check(dh_list_selected(lst), 1, "a press on a button that is off chooses its row");
+    check(dh_focus_get(), lst, "and the list has the keys");
+    dh_list_select(lst, 0);
+    dh_widget_set_enabled(mid, 0);
+    check(dh_widget_inert(mid), 1, "a row that is off");
+    click(10, 30);
+    check(dh_list_selected(lst), 0, "is not chosen");
+    key(DH_KEY_DOWN);
+    check(dh_list_selected(lst), 2, "and the keys step over it");
+
+    # What is off can still be looked through.
+    var tall = put(g_root, dh_list_new(20), 0, 120, 100, 40);
+    i = 0;
+    while (i < 9) { dh_list_add(tall, dh_widget_new(LABEL)); i = i + 1; }
+    dh_layout_apply(g_root, W, H);
+    dh_widget_set_enabled(tall, 0);
+    send(POINTER_MOVE, 10, 130);
+    memset(&g_at, 0, 512);
+    check(send(POINTER_SCROLL, 0 - 1, 0), 1, "the wheel");
+    check(dh_widget_scroll_y(tall) > 0, 1, "scrolls it");
+    check(all_heard(), 0, "and it hears nothing of that");
+
+    g_items[0] = "one";
+    g_items[1] = "two";
+    g_items[2] = "three";
+    var c = put(g_root, dh_combo_new(&g_items, 3), 220, 0, 100, 20);
+    dh_widget_set_enabled(c, 0);
+    click(230, 10);
+    check(dh_combo_is_open(c), 0, "a box that is off does not open");
+    dh_focus_set(c);
+    key(DH_KEY_DOWN);
+    check(dh_combo_is_open(c), 0, "by the keys neither");
+    dh_widget_set_enabled(c, 1);
+    key(DH_KEY_DOWN);
+    check(dh_combo_is_open(c), 1, "on again it does");
+    dh_widget_set_enabled(c, 0);
+    key(DH_KEY_DOWN);
+    key(DH_KEY_ENTER);
+    check(dh_combo_is_open(c), 0, "switched off while it is open, its list closes");
+    check(dh_widget_sel(c), 0 - 1, "and nothing is taken from it");
+    return 0;
+}
+
+# Pixels of `color` in the box of `w`.
+fn of(sds, w, color): i64 {
+    var n = 0;
+    for (var y = dh_widget_y(w); y < dh_widget_y(w) + dh_widget_h(w); y += 1) {
+        for (var x = dh_widget_x(w); x < dh_widget_x(w) + dh_widget_w(w); x += 1) {
+            if (sd_surface_pixel_at(sds, x, y) == color) { n = n + 1; }
+        }
+    }
+    return n;
+}
+
+fn t_look(): i64 {
+    fresh();
+    var ink = dh_theme_ink();
+    var faint = dh_theme_faint();
+    var mute = dh_theme_mute();
+    var accent = dh_theme_accent();
+    check(faint != ink && faint != mute, 1, "the ink for what is off is another one");
+    var b = button("MMMM", 0, 0);
+    var red = button("MMMM", 0, 30);
+    dh_widget_set_fg(red, 0xFF0102);
+    var c = put(g_root, dh_check_new("MM"), 0, 60, 100, 20);
+    dh_check_set(c, 1);
+    var s = put(g_root, dh_slider_new(0, 10), 0, 90, 110, 20);
+    dh_value_set(s, 5);
+    var f = put(g_root, dh_text_new(16), 120, 0, 100, 20);
+    dh_widget_set_hint(f, "MMMM");
+    var g = put(g_root, dh_text_new(16), 120, 30, 100, 20);
+    dh_text_set(g, "MMMM");
+    var d = put(g_root, dh_combo_new(0, 0), 120, 60, 100, 20);
+    dh_widget_set_hint(d, "MM");
+    var n = put(g_root, dh_number_new(0), 120, 90, 100, 20);
+    var surf = dh_surface_new(W, H);
+    dh_surface_set_root(surf, g_root);
+    var sds = dh_surface_render(surf, 0);
+    var all: i64[8];
+    var w: i64[8];
+    w[0] = b; w[1] = red; w[2] = c; w[3] = s; w[4] = f; w[5] = g; w[6] = d; w[7] = n;
+    for (var i = 0; i < 8; i += 1) {
+        all[i] = of(sds, w[i], ink) + of(sds, w[i], 0xFF0102) + of(sds, w[i], mute);
+        check(all[i] > 30, 1, "it is seen");
+        check(of(sds, w[i], faint), 0, "and not as if it were off");
+        dh_widget_set_enabled(w[i], 0);
+        dh_focus_set(w[i]);
+        sds = dh_surface_render(surf, 0);
+        check(of(sds, w[i], faint), all[i], "off, all of that is faint");
+        check(of(sds, w[i], ink) + of(sds, w[i], 0xFF0102) + of(sds, w[i], mute), 0, "and none as it was");
+        check(of(sds, w[i], accent), 0, "without the accent, though it has the focus");
+    }
+    # In a panel that is off no ink of a part's own is left.
+    var panel = put(g_root, dh_widget_new(BOX), 240, 0, 100, 40);
+    dh_widget_set_layout(panel, BOX_V);
+    var part = dh_widget_new(LABEL);
+    dh_widget_set_text(part, "MMMM");
+    dh_widget_set_fg(part, 0xFF0102);
+    dh_widget_set_pref(part, 0, 20);
+    dh_widget_add_child(panel, part);
+    dh_layout_apply(g_root, W, H);
+    dh_widget_set_enabled(panel, 0);
+    sds = dh_surface_render(surf, 0);
+    check(of(sds, part, faint) > 30, 1, "a part of a panel that is off");
+    check(of(sds, part, 0xFF0102), 0, "whatever ink it asked for");
+    # A button that has the keys: its edge, and nothing else of it
+    dh_widget_set_enabled(b, 1);
+    dh_focus_set(b);
+    sds = dh_surface_render(surf, 0);
+    check(of(sds, b, accent), 2 * 100 + 2 * 18, "the edge of a button with the keys");
+    check(of(sds, b, ink), all[0], "its text as ever");
+    dh_widget_set_border(b, mute);
+    sds = dh_surface_render(surf, 0);
+    check(of(sds, b, accent), 0, "an edge of the app's own stays");
+    dh_widget_set_border(b, DH_BORDER_NONE);
+    sds = dh_surface_render(surf, 0);
+    check(of(sds, b, accent), 0, "and so does none");
+
+    # Off in the chosen row, it is still to be read on the accent.
+    fresh();
+    var lst = put(g_root, dh_list_new(20), 0, 0, 100, 60);
+    var row = dh_widget_new(BOX);
+    dh_widget_set_layout(row, BOX_H);
+    part = dh_widget_new(LABEL);
+    dh_widget_set_text(part, "MM");
+    dh_widget_set_flex(part, 1);
+    dh_widget_add_child(row, part);
+    dh_list_add(lst, row);
+    dh_list_select(lst, 0);
+    dh_widget_set_enabled(part, 0);
+    dh_layout_apply(g_root, W, H);
+    dh_surface_set_root(surf, g_root);
+    dh_focus_set(lst);
+    sds = dh_surface_render(surf, 0);
+    check(of(sds, part, dh_theme_on_accent()) > 30, 1, "in the chosen row it has the ink for that");
+    dh_focus_set(0);
+    sds = dh_surface_render(surf, 0);
+    check(of(sds, part, faint) > 30, 1, "and is faint where the row has no keys");
+    return 0;
+}
+
+fn main(): i64 {
+    alloc_init();
+    t_button();
+    t_panel();
+    t_values();
+    t_lists();
+    for (var i = 0; i < 4; i += 1) {
+        if (i == 0) { rupa_theme_set_active_name("mudra-dark"); }
+        if (i == 1) { rupa_theme_set_active_name("mudra-light"); }
+        if (i == 2) { rupa_theme_set_active_name("shanta-dark"); }
+        if (i == 3) { rupa_theme_set_active_name("shanta-light"); }
+        t_look();
+    }
+    say("enabled_test: checks run: ");
+    fmt_int_fd(STDOUT, g_n);
+    say("\n");
+    if (g_fails == 0) { say("enabled_test: PASS (what is off is read, and does nothing)\n"); }
+    if (g_fails > 255) { return 255; }
+    return g_fails;
+}
+
+var r = main();
+sys_exit_group(r);

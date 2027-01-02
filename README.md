@@ -1,6 +1,6 @@
 # dhancha
 
-Version: 0.17.1
+Version: 0.17.2
 
 **dhancha** (ढाँचा — Hindi/Sanskrit: *framework / structure / scaffold*)
 is a pure-Cyrius **client-side widget toolkit / desktop app framework**
@@ -40,7 +40,7 @@ compositor composites onto the screen over the native display protocol.
   Wayland is refused, not ported.
 - **Filed issues** — [`docs/development/issues/`](docs/development/issues/) while open,
   [`issues/archived/`](docs/development/issues/archived/) once a release addresses them.
-- **The gates** — `programs/*_test.cyr`, thirty self-checking RUN suites; CI runs them all, plus
+- **The gates** — `programs/*_test.cyr`, thirty-two self-checking RUN suites; CI runs them all, plus
   lint / fmt / vet / distlib / sidecar.
 
 ## Place in the stack
@@ -79,12 +79,13 @@ design and makes no GPU call of its own.
   `syscalls`, `assert`, `bench`, `args`, plus `hashmap` (widget-id →
   handler routing), `fnptr` (event-callback dispatch), and `tagged`
   (tagged-value payloads). Resolved by `cyrius deps` into `lib/`.
-- **sadish** (0.12.2) + **rekha** (1.3.1) — the draw path: sadish fills/strokes
+- **sadish** (0.12.3) + **rekha** (1.3.1) — the draw path: sadish fills/strokes
   widget backgrounds/borders, rekha rasterizes text (via sadish). ⛔ Both floors
   are HARD: 0.10.0's scalable text installs `dh_falloc` through sadish 0.5.5's
   `sd_alloc_set` and blits with `sd_canvas_blit_at`, and rekha 0.3.10 is the
-  version whose outline scratch follows that hook. The pins sit well above both
-  floors since 0.10.1; nothing dhancha calls changed shape across sadish 0.6–0.12
+  version whose outline scratch follows that hook. ⛔ Since 0.17.2 sadish's floor is
+  0.12.3: a letter that is kept is charged with `sd_flatten_charge`, and a build
+  below it is refused. Nothing else dhancha calls changed shape across sadish 0.6–0.12
   or rekha 0.4–1.3. A consumer's sadish tag decides for rekha too: rekha 1.3.1
   names 0.12.1, and cyrius prints one `note:` that it is not used.
 - **rupa** (0.2.3) — the shared desktop theme tokens (`dh_theme_*`), the same

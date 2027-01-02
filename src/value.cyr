@@ -399,12 +399,14 @@ fn dh_draw_value(sds, w, font, clx, cly, clw, clh, ink): i64 {
     var high = dh_widget_h(w);
     var kind = dh_widget_kind(w);
     var keys = dh_has_keys(w);
+    var quiet = dh_theme_mute();
+    if (dh_widget_enabled(w) == 0) { quiet = dh_theme_faint(); }
     if (kind == DH_SLIDER) {
         var knob = dh_slider_knob(w);
         var half = DH_SLIDER_KNOB / 2;
         var ty = y + (high - 4) / 2;
         dh_fill_rect_clip(sds, x + half, ty, wide - DH_SLIDER_KNOB, 4, dh_theme_line(), clx, cly, clw, clh);
-        dh_fill_rect_clip(sds, x + half, ty, knob, 4, dh_theme_mute(), clx, cly, clw, clh);
+        dh_fill_rect_clip(sds, x + half, ty, knob, 4, quiet, clx, cly, clw, clh);
         var kh = 16;
         if (kh > high) { kh = high; }
         if (keys == 1) { ink = dh_theme_accent(); }
@@ -412,10 +414,13 @@ fn dh_draw_value(sds, w, font, clx, cly, clw, clh, ink): i64 {
     }
     if (kind == DH_CHECK) {
         var by = y + (high - DH_CHECK_BOX) / 2;
-        var edge = dh_theme_mute();
+        var edge = quiet;
         if (keys == 1) { edge = dh_theme_accent(); }
         dh_rect_clip(sds, x, by, DH_CHECK_BOX, DH_CHECK_BOX, edge, clx, cly, clw, clh);
         if (dh_check_on(w) == 0) { return 0; }
+        # ⛔ As the chosen row of a list it has the ink for the accent, and its box stands beside that (0.17.2): the tick
+        # was as dark as the ground there, and a ticked box looked as if it weren't.
+        if (w == _dh_beside && dh_widget_indent(w) >= DH_CHECK_BOX) { ink = _dh_beside_ink; }
         return dh_fill_rect_clip(sds, x + 3, by + 3, DH_CHECK_BOX - 6, DH_CHECK_BOX - 6, ink, clx, cly, clw, clh);
     }
     if (kind == DH_NUMBER) {

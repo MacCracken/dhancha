@@ -68,6 +68,7 @@ modules = [
     "src/textinput.cyr",
     "src/theme.cyr",
     "src/table.cyr",
+    "src/letters.cyr",
     "src/surface.cyr",
     # 0.13.1. combo.cyr reads surface.cyr's text measure and event.cyr's kinds, and so does tree.cyr (0.16.0); loop.cyr
     # is what dh_client.cyr hands its connection to.
@@ -155,9 +156,11 @@ git = "https://github.com/MacCracken/sadish.git"
 # code line that moved, and rekha 1.1.0 names this same tag, so the two agree by tag again as well.
 # 0.11.1 moved this pin 0.12.0 -> 0.12.1, the latest tag, cut for cyrius 6.7.18: `sadish_version` again.
 # 0.13.0 moved this pin 0.12.1 -> 0.12.2, the tag cut for cyrius 6.7.24. No pixel moves.
+# ⛔ 0.17.2 moved it 0.12.2 -> 0.12.3, and that is the floor now: src/letters.cyr calls `sd_flatten_used` and
+# `sd_flatten_charge`, which are new there. Its rectangles take a tenth of the time, and no pixel moves.
 # ⚠ dormant (0.10.3) — uncomment for local work on an unpushed sibling; never commit it live.
 # path = "../sadish"
-tag = "0.12.2"
+tag = "0.12.3"
 modules = ["dist/sadish.cyr"]
 
 # rupa (रूप — form / appearance) — the shared desktop theme-token core. Widgets +

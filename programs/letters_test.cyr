@@ -1,0 +1,412 @@
+# programs/letters_test.cyr — RUN test for the letters that are kept (0.17.2).
+#
+# The picture is that of `plain_text` below, which reads and fills every letter each time, as dhancha did through
+# 0.17.1. Held in random places, ems, clips and budgets, with a store that is new, warm or full, for outlines that
+# overlap, that are cut by the budget, and that are too large to keep. Exit code 0 = every check held.
+
+include "src/lib.cyr"
+
+var g_fails = 0;
+var g_n = 0;
+
+fn say(label, v): i64 {
+    file_write(STDOUT, label, strlen(label));
+    fmt_int_fd(STDOUT, v);
+    file_write(STDOUT, "\n", 1);
+    return 0;
+}
+
+fn check(got, want, what): i64 {
+    g_n = g_n + 1;
+    if (got == want) { return 0; }
+    g_fails = g_fails + 1;
+    var m = "letters_test: FAIL ";
+    file_write(STDOUT, m, strlen(m));
+    file_write(STDOUT, what, strlen(what));
+    say(": ", got);
+    return 1;
+}
+
+var g_seed = 88172645463325252;
+
+# A number from 0 to below n that looks like chance.
+fn pick(n): i64 {
+    g_seed = g_seed ^ (g_seed << 13);
+    g_seed = g_seed ^ (g_seed >> 7);
+    g_seed = g_seed ^ (g_seed << 17);
+    return (g_seed >> 1) % n;
+}
+
+var g_degraded = 0;                # runs of `plain_text` that the budget cut
+
+# A text as dhancha drew it through 0.17.1: every letter read and filled where it stands, in one flatten operation.
+fn plain_text(sds, font, text, x, y, h, clx, cly, clw, clh, ink): i64 {
+    var upem = rekha_units_per_em(font);
+    if (upem <= 0) { return 0; }
+    var scale = (h << 16) / upem;
+    var baseline = y + h - 2;
+    var cx = x + 2;
+    var bx0 = clx; if (bx0 < 0) { bx0 = 0; }
+    var by0 = cly; if (by0 < 0) { by0 = 0; }
+    var bx1 = clx + clw; if (bx1 > sd_surface_width(sds)) { bx1 = sd_surface_width(sds); }
+    var by1 = cly + clh; if (by1 > sd_surface_height(sds)) { by1 = sd_surface_height(sds); }
+    var end = cx;
+    var cp: i64[1];
+    var j = 0;
+    while (load8(text + j) != 0) {
+        j = j + dh_text_decode(text, j, &cp);
+        if (cp[0] >= 0) { end = end + dh_text_advance(font, cp[0], h); }
+    }
+    if (bx0 < x - h) { bx0 = x - h; }
+    if (by0 < y - h) { by0 = y - h; }
+    if (bx1 > end + h) { bx1 = end + h; }
+    if (by1 > y + 2 * h) { by1 = y + 2 * h; }
+    if (bx1 <= bx0) { return 0; }
+    if (by1 <= by0) { return 0; }
+    var cv = sd_canvas_new(bx1 - bx0, by1 - by0);
+    var depth = sd_flatten_op_begin();
+    var was = 0;
+    if (depth > 1) { was = sd_flatten_degraded(); }
+    var i = 0;
+    while (load8(text + i) != 0) {
+        i = i + dh_text_decode(text, i, &cp);
+        var c = cp[0];
+        if (c < 0) { continue; }
+        if (c != 32) {
+            var path = rekha_char_to_sdpath(font, c, scale, (cx - bx0) << 16, (baseline - by0) << 16);
+            sd_canvas_fill_union(cv, path, SD_FILL_NONZERO);
+        }
+        cx = cx + dh_text_advance(font, c, h);
+    }
+    sd_flatten_op_end();
+    if (was == 0 && sd_flatten_degraded() != 0) { g_degraded = g_degraded + 1; }
+    return sd_canvas_blit_at(cv, sds, ink, bx0, by0);
+}
+
+# ---- a face in memory ----------------------------------------------
+
+var g_at = 0;                      # where the next number goes
+
+fn u16_put(v): i64 { store8(g_at, (v >> 8) & 255); store8(g_at + 1, v & 255); g_at = g_at + 2; return 0; }
+fn u32_put(v): i64 { u16_put(v >> 16); return u16_put(v); }
+
+# A glyph of one contour: `n` points as x, y, on, at `p`. Where the next one goes, at an even place.
+fn glyph_put(p, n): i64 {
+    u16_put(1);
+    u16_put(0); u16_put(0); u16_put(0); u16_put(0);      # its box, which nobody here reads
+    u16_put(n - 1);
+    u16_put(0);
+    for (var i = 0; i < n; i += 1) { store8(g_at, load64(p + i * 24 + 16)); g_at = g_at + 1; }
+    for (var axis = 0; axis < 2; axis += 1) {
+        var was = 0;
+        for (var k = 0; k < n; k += 1) {
+            var v = load64(p + k * 24 + axis * 8);
+            u16_put(v - was);
+            was = v;
+        }
+    }
+    g_at = g_at + (g_at & 1);
+    return g_at;
+}
+
+const SPIKES = 250;
+# Points as x, y and whether they are on the curve
+var ROUND: i64[24] = {500, 900, 1, 900, 900, 0, 900, 500, 1, 900, 100, 0, 500, 100, 1, 100, 100, 0, 100, 500, 1, 100,
+    900, 0};
+var CORNERS: i64[9] = {10, 10, 1, 700, 10, 1, 350, 790, 1};
+var WIDE: i64[12] = {-500, -200, 1, 400, 1100, 0, 1200, -250, 1, 350, 300, 0};
+var HUGE: i64[9] = {0, 0, 1, 10000, 0, 1, 5000, 900, 1};
+var ADVANCES: i64[6] = {250, 1000, 1000, 700, 600, 1000};
+# The tables as tag, place and length: cmap, fvar, glyf, head, hhea, hmtx, loca, maxp
+var TABLES: i64[24] = {0x636D6170, 0, 44, 0x66766172, 0, 0, 0x676C7966, 400, 0, 0x68656164, 140, 54, 0x68686561, 196,
+    36, 0x686D7478, 232, 24, 0x6C6F6361, 256, 14, 0x6D617870, 272, 32};
+const FACE_ROOM = 8192;
+
+# The face: 'A' is round, of four curves. 'B' is 250 spikes, 4,000 points at 20 px, a sixteenth of sadish's budget.
+# 'C' is a triangle. 'D' begins 0.5 em to the left of where it stands and ends 0.6 to the right of its advance, so that
+# it overlaps its neighbours, curved as well. 'E' is ten em wide. Anything else is the blank glyph 0. And `axes` axes
+# that move nothing: this is about whose letters are whose.
+fn face_build(buf, axes): i64 {
+    memset(buf, 0, FACE_ROOM);
+    var p = alloc((1 + 3 * SPIKES) * 24);
+    var loca: i64[7];
+    var glyf = buf + 400;
+    g_at = glyf;
+    loca[0] = 0;
+    loca[1] = 0;
+    loca[2] = glyph_put(&ROUND, 8) - glyf;
+    store64(p, 0); store64(p + 8, 0); store64(p + 16, 1);
+    for (var q = 0; q < SPIKES; q += 1) {
+        var a = p + 24 + q * 72;
+        store64(a, 500); store64(a + 8, 6000); store64(a + 16, 0);
+        store64(a + 24, 1000); store64(a + 32, 0); store64(a + 40, 1);
+        store64(a + 48, 0); store64(a + 56, 0); store64(a + 64, 1);
+    }
+    loca[3] = glyph_put(p, 1 + 3 * SPIKES) - glyf;
+    loca[4] = glyph_put(&CORNERS, 3) - glyf;
+    loca[5] = glyph_put(&WIDE, 4) - glyf;
+    loca[6] = glyph_put(&HUGE, 3) - glyf;
+    var glyf_len = loca[6];
+    var cmap = g_at + (4 - (g_at & 3));
+    g_at = cmap;
+    u16_put(0); u16_put(1); u16_put(3); u16_put(1); u32_put(12);
+    u16_put(4); u16_put(32); u16_put(0); u16_put(4); u16_put(4); u16_put(1); u16_put(0);
+    u16_put(0x45); u16_put(0xFFFF); u16_put(0); u16_put(0x41); u16_put(0xFFFF); u16_put(0 - 64); u16_put(1);
+    u16_put(0); u16_put(0);
+
+    # Where each table is, as tag, place and length
+    g_at = buf;
+    u32_put(0x10000);
+    u16_put(8);
+    g_at = buf + 12;
+    TABLES[1] = cmap - buf;
+    TABLES[4] = cmap - buf + 44;
+    TABLES[5] = 16 + 20 * axes;
+    TABLES[8] = glyf_len;
+    for (var t = 0; t < 8; t += 1) {
+        u32_put(TABLES[t * 3]); u32_put(0); u32_put(TABLES[t * 3 + 1]); u32_put(TABLES[t * 3 + 2]);
+    }
+    g_at = buf + 140 + 18; u16_put(1000);                # unitsPerEm
+    g_at = buf + 196 + 34; u16_put(6);                   # numberOfHMetrics
+    g_at = buf + 232;
+    for (var g = 0; g < 6; g += 1) { u16_put(ADVANCES[g]); u16_put(0); }
+    g_at = buf + 256;
+    for (var l = 0; l < 7; l += 1) { u16_put(loca[l] / 2); }
+    g_at = buf + 272 + 4; u16_put(6);                    # numGlyphs
+    g_at = cmap + 44;
+    u32_put(0x10000); u16_put(16); u16_put(2); u16_put(axes); u16_put(20); u16_put(0); u16_put(4 + 4 * axes);
+    for (var x = 0; x < axes; x += 1) {
+        u32_put(0x77676874 + x); u32_put(100 << 16); u32_put(400 << 16); u32_put(900 << 16); u16_put(0); u16_put(256);
+    }
+    return buf;
+}
+
+# Gives 'A' of the face at `buf` the outline of 'C'.
+fn face_change(buf): i64 {
+    memcpy(buf + 258, buf + 262, 2);
+    memcpy(buf + 260, buf + 264, 2);
+    return buf;
+}
+
+# ---- the two side by side ------------------------------------------
+
+const W = 240;
+const H = 70;
+var g_a = 0;
+var g_b = 0;
+
+fn same(): i64 { return memeq(sd_surface_pixels(g_a), sd_surface_pixels(g_b), W * H * 4); }
+
+# Draws one text both ways over the same ground. 1 when neither the picture nor the count of runs cut short differs.
+fn both(font, text, x, y, h, clx, cly, clw, clh, ink): i64 {
+    sd_clear(g_a, 0x405060);
+    sd_clear(g_b, 0x405060);
+    var d = g_degraded;
+    sd_alloc_set(&dh_falloc);
+    plain_text(g_a, font, text, x, y, h, clx, cly, clw, clh, ink);
+    sd_alloc_set(0);
+    d = g_degraded - d;
+    var e = dh_text_degraded_runs();
+    dh_draw_text_ink(g_b, font, text, x, y, h, clx, cly, clw, clh, ink);
+    return same() == 1 && dh_text_degraded_runs() - e == d;
+}
+
+# How much of `g_b` is not ground.
+fn inked(): i64 {
+    var n = 0;
+    for (var i = 0; i < W * H; i += 1) { if (load32(sd_surface_pixels(g_b) + i * 4) != 0xFF405060) { n = n + 1; } }
+    return n;
+}
+
+# A text of n letters, 'A' to 'E' and now and then a space or one that the face hasn't got.
+fn text_make(to, n, most): i64 {
+    for (var i = 0; i < n; i += 1) {
+        store8(to + i, 65 + pick(most));
+        if (pick(9) == 0) { store8(to + i, 32); }
+        if (pick(20) == 0) { store8(to + i, 90); }
+    }
+    return store8(to + n, 0);
+}
+
+fn main(): i64 {
+    alloc_init();
+    var font = rekha_font_open(face_build(alloc(FACE_ROOM), 1), FACE_ROOM);
+    check(font != 0, 1, "the face opens");
+    check(rekha_char_to_glyph(font, 0x45), 5, "and has an E");
+    check(rekha_var_axis_count(font), 1, "and an axis");
+    g_a = sd_surface_new(W, H);
+    g_b = sd_surface_new(W, H);
+    var arena = arena_new_growable(8388608);
+    dh_frame_arena_set(arena);
+    var text[64];
+
+    # Anywhere, at any em, cut by any clip, with any budget. The store is warm for most, and emptied now and then.
+    var n = 0;
+    var bad = 0;
+    var cut = g_degraded;
+    while (n < 1200) {
+        dh_frame_begin();
+        # Few of the hostile letter, which takes a millisecond
+        if (pick(8) == 0) { text_make(&text, 1 + pick(6), 5); } else {
+            text_make(&text, 1 + pick(12), 1);
+            for (var i = 0; load8(&text + i) != 0; i += 1) { if (pick(2) == 0) { store8(&text + i, 67 + pick(3)); } }
+        }
+        var h = 5 + pick(40);
+        if (pick(10) == 0) { h = 45 + pick(130); }
+        if (pick(4) == 0) { sd_flatten_budget_set(1 + pick(150)); }
+        if (pick(9) == 0) { sd_flatten_budget_set(0); }
+        if (pick(40) == 0) { dh_text_forget(); }
+        var ok = both(font, &text, pick(W + 60) - 60, pick(H + 40) - 40, h, pick(50) - 20, pick(30) - 10, pick(W + 40),
+          pick(H + 20), pick(0x1000000));
+        if (ok == 0) { bad = bad + 1; }
+        sd_flatten_budget_set(SD_FLATTEN_BUDGET_DEFAULT);
+        n = n + 1;
+    }
+    check(bad, 0, "texts that differ");
+    cut = g_degraded - cut;
+    say("texts that the budget cut short: ", cut);
+    check(cut > 50, 1, "that many is enough");
+
+    # What a budget lets through is counted over the operation of a caller too, whether its letters are kept or not.
+    bad = 0;
+    for (var budget = 1; budget < 200; budget += 1) {
+        sd_flatten_budget_set(budget);
+        sd_clear(g_a, 0x405060);
+        sd_clear(g_b, 0x405060);
+        sd_flatten_op_begin();
+        for (var o = 0; o < 4; o += 1) { plain_text(g_a, font, "ADA", 10 + 50 * o, 20, 20, 0, 0, W, H, 0xFFFFFF); }
+        sd_flatten_op_end();
+        var used = sd_flatten_used();
+        sd_flatten_op_begin();
+        for (var k = 0; k < 4; k += 1) {
+            dh_draw_text_ink(g_b, font, "ADA", 10 + 50 * k, 20, 20, 0, 0, W, H, 0xFFFFFF);
+        }
+        sd_flatten_op_end();
+        if (same() == 0 || sd_flatten_used() != used) { bad = bad + 1; }
+    }
+    sd_flatten_budget_set(SD_FLATTEN_BUDGET_DEFAULT);
+    check(bad, 0, "budgets that a caller's operation spends otherwise");
+
+    # A frame of kept letters fills nothing, and takes nothing from the heap.
+    dh_text_forget();
+    check(both(font, "ACDCA", 20, 20, 20, 0, 0, W, H, 0xFFFFFF), 1, "three letters");
+    check(_dh_letters_n, 3, "are kept");
+    var heap = alloc_used();
+    for (var f = 0; f < 20; f += 1) {
+        dh_frame_begin();
+        dh_draw_text_ink(g_b, font, "ACDCA", 20, 20, 20, 0, 0, W, H, f);
+    }
+    check(alloc_used() - heap, 0, "bytes of the heap in twenty frames");
+    check(_dh_letters_n, 3, "and are the same three");
+    check(both(font, "ACDCA", 20, 20, 20, 0, 0, W, H, 0xFFFFFF), 1, "in another place and ink too");
+    # At another em they are others.
+    check(both(font, "A", 20, 20, 21, 0, 0, W, H, 0xFFFFFF), 1, "one px larger");
+    check(_dh_letters_n, 4, "is another letter");
+
+    # One that is too large is filled each time. That it is, is kept.
+    var room = _dh_letters_used;
+    check(both(font, "EE", 20, 20, 20, 0, 0, W, H, 0xFFFFFF), 1, "200 px wide");
+    check(both(font, "EE", 20, 20, 20, 0, 0, W, H, 0xFFFFFF), 1, "and again");
+    check(_dh_letters_used, room, "without a mask");
+    check(inked() > 100, 1, "and is seen");
+
+    # More than there is room for: it begins anew, in the same block.
+    heap = alloc_used();
+    bad = 0;
+    var full = 0;
+    var last = 0;
+    for (var em = 5; em < 155; em += 1) {
+        dh_frame_begin();
+        if (both(font, "ADCA", 2, 0, em, 0, 0, W, H, 0xFFFFFF) == 0) { bad = bad + 1; }
+        if (_dh_letters_used < last) { full = full + 1; }
+        last = _dh_letters_used;
+    }
+    check(bad, 0, "ems that differ");
+    check(full > 0, 1, "the masks were full");
+    full = 0;
+    last = _dh_letters_n;
+    for (var round = 0; round < 12000; round += 1) {
+        if (round % 100 == 0) { dh_frame_begin(); }
+        var c = pick(0x3000);
+        store8(&text, 65);
+        store8(&text + 1, 0xE4 + (c >> 12));
+        store8(&text + 2, 0x80 | ((c >> 6) & 63));
+        store8(&text + 3, 0x80 | (c & 63));
+        store8(&text + 4, 0);
+        dh_draw_text_ink(g_b, font, &text, 20, 20, 20, 0, 0, W, H, 0xFFFFFF);
+        # When it begins anew, the 'A' of this text went with the rest and is made once more, and then is found.
+        if (_dh_letters_n < last) {
+            full = full + 1;
+            last = _dh_letters_n;
+            dh_draw_text_ink(g_b, font, &text, 20, 20, 20, 0, 0, W, H, 0xFFFFFF);
+            if (_dh_letters_n - last > 1) { bad = bad + 1; }
+        }
+        last = _dh_letters_n;
+    }
+    check(full > 3, 1, "the places were full");
+    check(bad, 0, "the first letter after that is found again");
+    check(both(font, "ADCA", 20, 20, 20, 0, 0, W, H, 0xFFFFFF), 1, "and what comes then is right");
+    check(alloc_used() - heap, 0, "bytes of the heap for all that");
+
+    # A face is known by where it is and where its axes are.
+    dh_text_forget();
+    both(font, "A", 20, 20, 20, 0, 0, W, H, 0xFFFFFF);
+    check(rekha_var_set_axis(font, 0, 700 << 16), 1, "the axis moves");
+    both(font, "A", 20, 20, 20, 0, 0, W, H, 0xFFFFFF);
+    check(_dh_letters_n, 2, "with its axis elsewhere it is another face");
+    rekha_var_reset(font);
+    both(font, "A", 20, 20, 20, 0, 0, W, H, 0xFFFFFF);
+    check(_dh_letters_n, 2, "and back there the first again");
+    bad = 0;
+    for (var o = 0; o < 20; o += 1) {
+        var buf = face_build(alloc(FACE_ROOM), 1);
+        if (o % 2 == 1) { face_change(buf); }
+        var other = rekha_font_open(buf, FACE_ROOM);
+        if (both(other, "ACA", 20, 20, 30, 0, 0, W, H, 0xFFFFFF) == 0) { bad = bad + 1; }
+        if (both(font, "ACA", 20, 20, 30, 0, 0, W, H, 0xFFFFFF) == 0) { bad = bad + 1; }
+    }
+    check(bad, 0, "faces that take each other's letters");
+    check(_dh_faces_n <= DH_FACES, 1, "and no more of them than there is room for");
+    # One with more axes than can be told apart is filled each time.
+    dh_text_forget();
+    var many = rekha_font_open(face_build(alloc(FACE_ROOM), 17), FACE_ROOM);
+    check(rekha_var_axis_count(many), 17, "seventeen axes");
+    check(both(many, "ACA", 20, 20, 30, 0, 0, W, H, 0xFFFFFF), 1, "are drawn as well");
+    check(_dh_letters_n + _dh_faces_n, 0, "and not kept");
+
+    # A letter that reaches beyond its canvas, on every side: nothing beside that is written to.
+    both(font, "A", 20, 20, 20, 0, 0, W, H, 0xFFFFFF);
+    var letter = dh__letter_place(1 << 48 | 20 << 32 | 65);
+    check(load64(letter + DH_L_W) > 15, 1, "the letter");
+    var guard = alloc(1024);
+    var cv = sd_canvas_new(12, 9);
+    var end = alloc(1024);
+    memset(guard, 0, 1024);
+    memset(end, 0, 1024);
+    for (var ly = -40; ly < 40; ly += 1) {
+        for (var lx = -40; lx < 40; lx += 1) { dh__letter_draw(letter, cv, lx, ly); }
+    }
+    bad = 0;
+    for (var e = 0; e < 1024; e += 1) { bad = bad + load8(guard + e) + load8(end + e); }
+    check(bad, 0, "what is written beside a canvas");
+
+    # What was changed in place is seen after `dh_text_forget`.
+    var mine = face_build(alloc(FACE_ROOM), 1);
+    var face = rekha_font_open(mine, FACE_ROOM);
+    both(face, "A", 20, 20, 30, 0, 0, W, H, 0xFFFFFF);
+    var was = inked();
+    face_change(mine);
+    dh_text_forget();
+    check(both(face, "ACA", 20, 20, 30, 0, 0, W, H, 0xFFFFFF), 1, "a face that was changed");
+    both(face, "A", 20, 20, 30, 0, 0, W, H, 0xFFFFFF);
+    check(inked() != was, 1, "and it was");
+
+    say("letters_test: checks run: ", g_n);
+    if (g_fails != 0) { return 1; }
+    var ok2 = "letters_test: PASS (a kept letter is the letter that was filled)\n";
+    file_write(STDOUT, ok2, strlen(ok2));
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

@@ -328,8 +328,10 @@ fn dh_focus_within(wgt): i64 {
 # @public — do the keys go to `wgt` or beneath it NOW: it has the focus, and the window has the keyboard?
 # ⛔ THIS IS WHAT THE ACCENT ASKS. The accent marks where the keys go and nothing else, and in a window that is not the
 # active one they go nowhere in it, whatever holds its focus for later.
+# Nor do they go to what is switched off (0.17.2).
 fn dh_has_keys(wgt): i64 {
     if (_dh_window_focused == 0) { return 0; }
+    if (dh_widget_enabled(wgt) == 0) { return 0; }
     return dh_focus_within(wgt);
 }
 

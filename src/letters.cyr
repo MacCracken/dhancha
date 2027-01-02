@@ -1,0 +1,203 @@
+# src/letters.cyr — the letters of a face that have been drawn, kept to be drawn again (0.17.2).
+#
+# To read an outline and fill it takes up to 90 µs, MEASURED in a run of 60, and every frame did it for every letter in
+# view, which was the most of what a frame took. What is kept is how much of each pixel a letter covers, by face, em and
+# character. Another colour needs no other mask, and neither does another place: a letter stands on a whole pixel, so
+# wherever it is, its pixels are the same.
+#
+# ⛔ THE PICTURE IS THE SAME TO THE BIT, whatever was drawn before (`letters_test`). That holds for a hostile outline
+# too, which sadish cuts short by a budget in points that a run of text shares: a letter that is kept is charged what it
+# cost when it was filled, and one that would be cut is filled again.
+#
+# ⚠ ONE BLOCK OF THE GLOBAL HEAP, 378 KB, at the first text in a face, and never another: a heap without `free` has no
+# room for a store that grows. When it is full it begins anew. It is not in the frame arena, because it outlives the
+# frame, and not to be made inside an allocation scope (`alloc_push`), which would take it back: draw once before one.
+
+const DH_FACES = 8;                # faces at a time, and with its axes elsewhere a variable font is another face
+const DH_FACE_AXES = 16;
+const DH_FACE_SIZE = 160;
+const DH_LETTERS = 2048;           # places, by what is looked for
+const DH_LETTERS_MOST = 1536;
+const DH_LETTER_ROOM = 262144;     # bytes of masks: about 2,000 letters at 16 px, or 500 at 32
+const DH_LETTER_SIDE = 128;        # a letter that is wider or higher is filled each time
+
+enum DhFaceField {
+    DH_FACE_FONT = 0;
+    DH_FACE_UPEM = 8;
+    DH_FACE_GLYPHS = 16;
+    DH_FACE_N = 24;                # how many axes, and then where each of them is
+    DH_FACE_AT = 32;
+}
+
+enum DhLetterField {
+    DH_L_KEY = 0;                  # the face from 1 on << 48 | the em << 32 | the character, or 0 for a free place
+    DH_L_MASK = 8;                 # a byte a pixel, without a gap between the rows, or 0: it is not kept but filled
+    DH_L_X = 16;                   # from where the letter stands on the base line to its first column and row
+    DH_L_Y = 24;
+    DH_L_W = 32;
+    DH_L_H = 40;
+    DH_L_POINTS = 48;              # what sadish counted when it was filled
+    DH_LETTER_SIZE = 56;
+}
+
+var _dh_faces = 0;                 # the block: the faces, the places and the masks
+var _dh_faces_n = 0;
+var _dh_letters_n = 0;
+var _dh_letters_used = 0;          # of the masks
+var _dh_letter_once: i64[7];       # one that is not kept
+
+fn dh__letters(): i64 { return _dh_faces + DH_FACES * DH_FACE_SIZE; }
+
+# @public — forgets every letter. The next text draws its letters anew. Nothing is given back, and no more is taken.
+# ⛔ Call it when the bytes of a face were changed, or when what `rekha_font_open` gave is gone and its memory may hold
+# another one: a face is known by where it is and where its axes are, not by what is in it.
+fn dh_text_forget(): i64 {
+    if (_dh_faces == 0) { return DHANCHA_OK; }
+    memset(dh__letters(), 0, DH_LETTERS * DH_LETTER_SIZE);
+    _dh_faces_n = 0;
+    _dh_letters_n = 0;
+    _dh_letters_used = 0;
+    return DHANCHA_OK;
+}
+
+# The number of `font` from 1 on, or 0 when its letters cannot be kept: for want of memory, or for too many axes.
+fn dh__letter_face(font): i64 {
+    var axes = rekha_var_axis_count(font);
+    if (axes > DH_FACE_AXES) { return 0; }
+    if (_dh_faces == 0) {
+        _dh_faces = alloc(DH_FACES * DH_FACE_SIZE + DH_LETTERS * DH_LETTER_SIZE + DH_LETTER_ROOM);
+        if (_dh_faces == 0) { return 0; }
+        dh_text_forget();
+    }
+    for (var i = 0; i < _dh_faces_n; i += 1) {
+        var f = _dh_faces + i * DH_FACE_SIZE;
+        if (load64(f + DH_FACE_FONT) != font || load64(f + DH_FACE_UPEM) != rekha_units_per_em(font)) { continue; }
+        if (load64(f + DH_FACE_GLYPHS) != rekha_glyph_count(font) || load64(f + DH_FACE_N) != axes) { continue; }
+        var same = 1;
+        for (var a = 0; a < axes; a += 1) {
+            if (load64(f + DH_FACE_AT + a * 8) != rekha_var_coord(font, a)) { same = 0; }
+        }
+        if (same == 1) { return i + 1; }
+    }
+    if (_dh_faces_n == DH_FACES) { dh_text_forget(); }
+    var to = _dh_faces + _dh_faces_n * DH_FACE_SIZE;
+    store64(to + DH_FACE_FONT, font);
+    store64(to + DH_FACE_UPEM, rekha_units_per_em(font));
+    store64(to + DH_FACE_GLYPHS, rekha_glyph_count(font));
+    store64(to + DH_FACE_N, axes);
+    for (var b = 0; b < axes; b += 1) { store64(to + DH_FACE_AT + b * 8, rekha_var_coord(font, b)); }
+    _dh_faces_n = _dh_faces_n + 1;
+    return _dh_faces_n;
+}
+
+# The place of the letter `key`, or the free one where it goes.
+fn dh__letter_place(key): i64 {
+    var at = (key * 0x9E3779B97F4A7C15) >> 53;           # its 11 highest bits, which is one of 2048
+    while (1) {
+        var l = dh__letters() + at * DH_LETTER_SIZE;
+        var k = load64(l + DH_L_KEY);
+        if (k == key || k == 0) { return l; }
+        at = (at + 1) & (DH_LETTERS - 1);
+    }
+    return 0;
+}
+
+# The letter `cp` of face number `face`, which is `font`, at the em `h` and `scale` of it: a record to draw with
+# `dh__letter_draw` before the next is asked for, or 0 for one that its caller has to fill. Charged to the flatten
+# operation that is open.
+fn dh__letter(face, font, cp, h, scale): i64 {
+    if (face == 0 || h >= 65536) { return 0; }
+    var key = face << 48 | h << 32 | cp;
+    var l = dh__letter_place(key);
+    var keep = load64(l + DH_L_KEY) == 0;
+    if (keep == 0) {
+        if (load64(l + DH_L_MASK) == 0) { return 0; }
+        var points = load64(l + DH_L_POINTS);
+        var budget = sd_flatten_budget_get();
+        if (budget == 0 || sd_flatten_used() + points <= budget) {
+            sd_flatten_charge(points);
+            return l;
+        }
+    }
+
+    # Where it is, from where it stands
+    var path = rekha_char_to_sdpath(font, cp, scale, 0, 0);
+    if (path == 0) { return 0; }
+    var box: i64[4];
+    var x = 0; var y = 0; var w = 1; var high = 1;
+    if (sd_path_bounds(path, &box) == SADISH_OK) {
+        x = box[0] >>> 16;
+        y = box[1] >>> 16;
+        w = ((box[2] + 65535) >>> 16) - x;
+        high = ((box[3] + 65535) >>> 16) - y;
+        if (w < 1) { w = 1; }
+        if (high < 1) { high = 1; }
+    }
+    # ⚠ One that rekha refuses is not kept, so that `rekha_font_error` says so each time, as before.
+    var whole = w <= DH_LETTER_SIDE && high <= DH_LETTER_SIDE && rekha_font_error(font) == REKHA_OK;
+    if (keep == 1) {
+        if (_dh_letters_n == DH_LETTERS_MOST || _dh_letters_used + w * high > DH_LETTER_ROOM) {
+            memset(dh__letters(), 0, DH_LETTERS * DH_LETTER_SIZE);
+            _dh_letters_n = 0;
+            _dh_letters_used = 0;
+            l = dh__letter_place(key);
+        }
+    }
+    if (whole == 0) {
+        if (keep == 1) {
+            store64(l + DH_L_KEY, key);
+            store64(l + DH_L_MASK, 0);
+            _dh_letters_n = _dh_letters_n + 1;
+        }
+        return 0;
+    }
+
+    path = rekha_char_to_sdpath(font, cp, scale, 0 - (x << 16), 0 - (y << 16));
+    var cv = sd_canvas_new(w, high);
+    if (path == 0 || cv == 0) { return 0; }
+    var before = sd_flatten_used();
+    var r = sd_canvas_fill_union(cv, path, SD_FILL_NONZERO);
+    # ⛔ What was cut short is drawn as it is, for it cannot be filled twice without being charged twice, and not kept.
+    if (r != SADISH_OK && r != SADISH_ERR_EMPTY_PATH) { keep = 0; }
+    if (sd_flatten_degraded() != 0) { keep = 0; }
+    if (keep == 0) { l = &_dh_letter_once; }
+    store64(l + DH_L_X, x);
+    store64(l + DH_L_Y, y);
+    store64(l + DH_L_W, w);
+    store64(l + DH_L_H, high);
+    store64(l + DH_L_POINTS, sd_flatten_used() - before);
+    store64(l + DH_L_MASK, sd_canvas_coverage(cv));
+    if (keep == 0) { return l; }
+    var mask = dh__letters() + DH_LETTERS * DH_LETTER_SIZE + _dh_letters_used;
+    for (var row = 0; row < high; row += 1) {
+        memcpy(mask + row * w, sd_canvas_coverage(cv) + row * sd_canvas_stride(cv), w);
+    }
+    store64(l + DH_L_MASK, mask);
+    store64(l + DH_L_KEY, key);
+    _dh_letters_used = _dh_letters_used + w * high;
+    _dh_letters_n = _dh_letters_n + 1;
+    return l;
+}
+
+# Joins the letter `l` that stands at (x, y) to the canvas `cv`, as a union: where two letters overlap, the one that
+# covers more of a pixel counts, which is how `sd_canvas_fill_union` joins them.
+fn dh__letter_draw(l, cv, x, y): i64 {
+    x = x + load64(l + DH_L_X);
+    y = y + load64(l + DH_L_Y);
+    var w = load64(l + DH_L_W);
+    var x0 = 0; var y0 = 0;
+    var x1 = w; var y1 = load64(l + DH_L_H);
+    if (x < 0) { x0 = 0 - x; }
+    if (y < 0) { y0 = 0 - y; }
+    if (x + x1 > sd_canvas_width(cv)) { x1 = sd_canvas_width(cv) - x; }
+    if (y + y1 > sd_canvas_height(cv)) { y1 = sd_canvas_height(cv) - y; }
+    for (var row = y0; row < y1; row += 1) {
+        var from = load64(l + DH_L_MASK) + row * w;
+        var to = sd_canvas_coverage(cv) + (y + row) * sd_canvas_stride(cv) + x;
+        for (var i = x0; i < x1; i += 1) {
+            var a = load8(from + i);
+            if (a > load8(to + i)) { store8(to + i, a); }
+        }
+    }
+    return 0;
+}

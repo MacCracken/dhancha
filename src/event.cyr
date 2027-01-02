@@ -547,7 +547,8 @@ fn dh_update_hover(target): i64 {
 fn dh_collect_focusable(node, buf, count, cap): i64 {
     if (node == 0) { return count; }
     var c = count;
-    if (dh_widget_focusable(node) == 1) {
+    # ⚠ The one that has the focus is counted while it is switched off too, or Tab would begin at the top again.
+    if (dh_widget_focusable(node) == 1 || (node == _dh_focus && dh__takes_keys(node) == 1)) {
         if (c < cap) {
             store64(buf + c * 8, node);
             c = c + 1;
@@ -796,17 +797,17 @@ fn dh__dispatch(root, ev): i64 {
     }
 
     var target = 0;
-    if (kind == KEY)   { target = dh_focus_get(); }
+    if (kind == KEY)   { target = dh__awake(dh_focus_get()); }
     if (kind == FOCUS) { target = dh_focus_get(); }
-    if (kind == DH_EV_PASTE) { if (dh__paste_due(dh_focus_get()) == 1) { target = dh_focus_get(); } }
+    if (kind == DH_EV_PASTE) { if (dh__paste_due(dh_focus_get()) == 1) { target = dh__awake(dh_focus_get()); } }
     if (kind == POINTER_MOVE) {
         _dh_ptr_x = dh_event_a(ev);
         _dh_ptr_y = dh_event_b(ev);
-        target = dh_hit_test(root, _dh_ptr_x, _dh_ptr_y);
+        target = dh__awake(dh_hit_test(root, _dh_ptr_x, _dh_ptr_y));
         dh_update_hover(target);
     }
     if (kind == POINTER_BTN) {
-        target = dh_hit_test(root, _dh_ptr_x, _dh_ptr_y);
+        target = dh__awake(dh_hit_test(root, _dh_ptr_x, _dh_ptr_y));
         if (dh_event_b(ev) == 1) {
             dh__count_click(target);
             _dh_press = target;
@@ -820,8 +821,8 @@ fn dh__dispatch(root, ev): i64 {
             }
         }
     }
-    if (kind == DRAG) { target = dh_hit_test(root, _dh_ptr_x, _dh_ptr_y); }
-    if (kind == POINTER_SCROLL) { target = dh_hit_test(root, _dh_ptr_x, _dh_ptr_y); }
+    if (kind == DRAG) { target = dh__awake(dh_hit_test(root, _dh_ptr_x, _dh_ptr_y)); }
+    if (kind == POINTER_SCROLL) { target = dh__awake(dh_hit_test(root, _dh_ptr_x, _dh_ptr_y)); }
 
     store64(ev + DH_E_TARGET, target);
     dh_propagate(target, ev);
@@ -829,8 +830,8 @@ fn dh__dispatch(root, ev): i64 {
     # higher-level synthesis, AFTER the raw event has been delivered
     if (kind == POINTER_MOVE) {
         dh_drag_progress();
-        # A press held in a field and moved selects, also past the field's edge.
-        if (_dh_press != 0) {
+        # A press held in a field and moved selects, also past the field's edge. Not in one that is switched off since.
+        if (dh_widget_enabled(_dh_press) == 1) {
             if (dh_text_editable(_dh_press) == 1) { dh_text_drag_to(_dh_press, _dh_ptr_x); }
             if (dh_has_value(_dh_press) == 1) { dh__value_drag(_dh_press); }
         }
@@ -855,7 +856,9 @@ fn dh__dispatch(root, ev): i64 {
     }
     if (kind == POINTER_SCROLL) {
         if (dh_event_consumed(ev) == 0) {
-            if (dh__scrolled(target, 0 - dh_event_a(ev) * DH_WHEEL_STEP) == 1) { store64(ev + DH_E_CONSUMED, 1); }
+            # From what is under the pointer, switched off or not: what is seen can be scrolled.
+            var under = dh_hit_test(root, _dh_ptr_x, _dh_ptr_y);
+            if (dh__scrolled(under, 0 - dh_event_a(ev) * DH_WHEEL_STEP) == 1) { store64(ev + DH_E_CONSUMED, 1); }
         }
     }
     if (kind == DH_EV_PASTE) {
